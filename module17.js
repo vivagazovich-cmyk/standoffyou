@@ -224,7 +224,7 @@
         background: linear-gradient(90deg, #111827 0%, #1e293b 50%, #111827 100%);
         border-bottom: 1px solid rgba(251, 191, 36, 0.35);
         position: relative;
-        z-index: 900;
+        z-index: 10;
         text-align: center;
       }
       #${BANNER_ID} .sy-abuse-time {

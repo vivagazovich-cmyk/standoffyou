@@ -1,0 +1,13 @@
+{
+  "background_color": "#0b0e14",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "standoffyou.vercel",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "standoffyou.vercel",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "id": "standoffyou",
+  "description": "STANDOFF YOU Case Simulator &amp; Upgrader"
+}

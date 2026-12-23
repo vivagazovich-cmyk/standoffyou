@@ -5,7 +5,7 @@
 
   function cleanupLegacyNoise() {
     document
-      .querySelectorAll('#sy-m14-hardcore-badge, #sy-m14-standalone-modal, #sy-m14-standalone-invites, #syCleanTacticalV14, #syMobileFixStyle')
+      .querySelectorAll('#sy-m14-hardcore-badge, #sy-m14-standalone-modal, #sy-m14-standalone-invites, #syCleanTacticalV14')
       .forEach((el) => el.remove());
   }
 
@@ -181,6 +181,76 @@
       .rarity-arcane, [data-rarity="arcane"] {
         --rarity-color: #ef4444;
         --rarity-tint: rgba(239, 68, 68, 0.26);
+      }
+
+      @media (max-width: 768px) {
+        header,
+        header > div,
+        header > nav,
+        .topbar,
+        .navbar {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          justify-content: flex-start !important;
+          align-items: center !important;
+          gap: 6px !important;
+          padding: 8px !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+        }
+
+        header button,
+        header a,
+        .topbar button,
+        .topbar a,
+        .navbar button,
+        .navbar a {
+          padding: 5px 8px !important;
+          font-size: 11px !important;
+          min-width: 0 !important;
+          max-width: 100% !important;
+          white-space: nowrap !important;
+          flex-shrink: 1 !important;
+        }
+
+        .tabs,
+        .nav-tabs,
+        .mode-tabs,
+        .modes-bar,
+        [class*="tabs"],
+        [class*="modes"] {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          align-items: center !important;
+          gap: 6px !important;
+          overflow-x: visible !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+        }
+
+        .tabs button,
+        .nav-tabs button,
+        .mode-tabs button,
+        .modes-bar button,
+        [class*="tabs"] button,
+        [class*="modes"] button {
+          padding: 5px 8px !important;
+          font-size: 11px !important;
+          min-width: 0 !important;
+          flex-shrink: 1 !important;
+        }
+
+        .modal,
+        [role="dialog"],
+        [class*="modal"] {
+          max-width: calc(100vw - 20px) !important;
+          box-sizing: border-box !important;
+        }
+
+        #sy-m10-chat-box {
+          max-width: calc(100vw - 20px) !important;
+          box-sizing: border-box !important;
+        }
       }
     `;
   }

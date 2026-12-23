@@ -23,6 +23,13 @@
         background: radial-gradient(ellipse at top, #17233b 0%, #0c1220 55%, #080c16 100%) !important;
         background-attachment: fixed !important;
         color: #f8fafc !important;
+        max-width: 100vw !important;
+        overflow-x: hidden !important;
+      }
+
+      html, body, div, section, main, header, nav, table, form {
+        max-width: 100vw !important;
+        box-sizing: border-box !important;
       }
 
       body::before, body::after {
@@ -182,6 +189,85 @@
         --rarity-color: #ef4444;
         --rarity-tint: rgba(239, 68, 68, 0.26);
       }
+
+      @media (max-width: 768px) {
+        html, body {
+          max-width: 100vw !important;
+          width: 100% !important;
+          overflow-x: hidden !important;
+        }
+
+        html, body, div, section, main, header, nav, table, form,
+        .card, .panel, .box, .case-card, .inventory-box, .market-panel,
+        .skin-card, .item-card, .drop-card, .inv-card,
+        [class*="card"], [class*="panel"], [class*="grid"], [class*="col"], [class*="row"] {
+          min-width: 0 !important;
+          max-width: 100vw !important;
+          box-sizing: border-box !important;
+        }
+
+        header, nav, .topbar, .navbar, .hud {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          justify-content: space-between !important;
+          align-items: center !important;
+          gap: 6px !important;
+          width: 100% !important;
+          padding: 8px 10px !important;
+        }
+
+        header button, header a, nav button, nav a, .topbar button, .navbar button, .hud button {
+          padding: 6px 8px !important;
+          font-size: 11px !important;
+          white-space: normal !important;
+          flex-shrink: 1 !important;
+        }
+
+        .upgrader-layout, .upgrader-grid, .upgrader-row, .wheel-layout, .roulette-layout,
+        [class*="upgrader"][class*="flex"], [class*="upgrader"][class*="grid"],
+        [class*="grid-cols-3"], [class*="grid-cols-2"], .flex-row {
+          display: flex !important;
+          flex-direction: column !important;
+          grid-template-columns: 1fr !important;
+          width: 100% !important;
+          gap: 12px !important;
+        }
+
+        .upgrader-layout > *, .upgrader-grid > *, .upgrader-row > *,
+        [class*="upgrader"] > div, [class*="wheel"] > div {
+          width: 100% !important;
+          min-width: 0 !important;
+          max-width: 100% !important;
+        }
+
+        .cases-grid, .inventory-grid, .skins-grid, .my-skins-grid,
+        [class*="cases-grid"], [class*="inventory-grid"], [class*="skins-grid"] {
+          display: grid !important;
+          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          gap: 8px !important;
+          width: 100% !important;
+        }
+
+        .modal, [role="dialog"], [class*="modal"] {
+          width: 94vw !important;
+          max-width: 94vw !important;
+          left: 3vw !important;
+          right: 3vw !important;
+          max-height: 85vh !important;
+          overflow-y: auto !important;
+          overflow-x: hidden !important;
+          padding: 12px !important;
+          box-sizing: border-box !important;
+        }
+
+        #sy-m10-chat-box {
+          width: 94vw !important;
+          left: 3vw !important;
+          right: 3vw !important;
+          bottom: 8px !important;
+          max-height: 55vh !important;
+        }
+      }
     `;
   }
 
@@ -199,61 +285,4 @@
   window.addEventListener('load', () => {
     setTimeout(applyTheme, 200);
   }, { once: true });
- /* Мобильная адаптация (Фикс обрезанного интерфейса на телефонах) */
-  if (!document.getElementById('syMobileFixStyle')) {
-    const mStyle = document.createElement('style');
-    mStyle.id = 'syMobileFixStyle';
-    mStyle.textContent = `
-      @media (max-width: 768px) {
-        html, body {
-          max-width: 100vw !important;
-          overflow-x: hidden !important;
-        }
-        header {
-          flex-wrap: wrap !important;
-          gap: 6px !important;
-          padding: 8px 10px !important;
-        }
-        header button, header a {
-          padding: 6px 9px !important;
-          font-size: 12px !important;
-        }
-        main, section, .container, [class*="max-w-"] {
-          max-width: 100vw !important;
-          padding-left: 8px !important;
-          padding-right: 8px !important;
-          box-sizing: border-box !important;
-        }
-        /* Сетки кейсов и инвентаря в 2 колонки на телефоне */
-        [class*="grid-cols-3"], [class*="grid-cols-4"], [class*="grid-cols-5"], [class*="grid-cols-6"] {
-          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-          gap: 8px !important;
-        }
-        /* Модальные окна строго по ширине экрана */
-        .modal, [role="dialog"], [class*="modal-content"], [class*="modal-body"] {
-          width: calc(100vw - 16px) !important;
-          max-width: calc(100vw - 16px) !important;
-          max-height: 88vh !important;
-          overflow-y: auto !important;
-          box-sizing: border-box !important;
-        }
-        /* Живой чат не перекрывает весь экран телефона */
-        #sy-m10-chat-box, [id*="chat-box"] {
-          width: calc(100vw - 16px) !important;
-          right: 8px !important;
-          left: 8px !important;
-          bottom: 8px !important;
-          max-height: 55vh !important;
-        }
-        /* Плашка таймера Admin Abuse компактно в 2 строки */
-        #sy-m17-abuse-countdown {
-          flex-wrap: wrap !important;
-          text-align: center !important;
-          font-size: 11px !important;
-          padding: 6px 8px !important;
-        }
-      }
-    `;
-    document.head.appendChild(mStyle);
-  }
 })();

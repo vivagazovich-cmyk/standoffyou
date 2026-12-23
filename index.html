@@ -729,7 +729,11 @@
             <input id="authPasswordInput" type="password" required placeholder="Минимум 6 символов" class="w-full bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
           </div>
           <div id="authErrorText" class="text-xs font-bold text-rose-400 min-h-[16px]"></div>
-          <button id="authSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl btn-gold font-display font-bold text-xs uppercase">Войти</button>
+          <div id="authInfoText" class="text-xs font-bold text-emerald-300 min-h-[16px]"></div>
+          <button id="authSwitchLoginOnLimitBtn" type="button" onclick="window.setAuthMode('login')" class="hidden w-full py-2 rounded-xl bg-amber-500/15 border border-amber-400/50 text-amber-300 font-black text-xs transition hover:bg-amber-500/25">
+            Уже есть аккаунт? Перейти ко входу
+          </button>
+          <button id="authSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl btn-gold font-display font-bold text-xs uppercase tracking-wider">Войти</button>
         </form>
       </div>
     </div>
@@ -793,12 +797,17 @@
         return data.user;
       },
       async signUp(email, password, displayName) {
+        if (!supabase) throw new Error('Не задан SUPABASE_ANON_KEY');
         const { data, error } = await supabase.auth.signUp({
-          email, password,
-          options: { data: { display_name: displayName }, emailRedirectTo: 'https://standoffyou.vercel.app' }
+          email,
+          password,
+          options: {
+            data: { display_name: displayName },
+            emailRedirectTo: 'https://standoffyou.vercel.app'
+          }
         });
         if (error) throw error;
-        return data.user;
+        return { user: data.user, session: data.session };
       },
       async signOut() { if (supabase) await supabase.auth.signOut(); },
       async fetchProfile(userId) {
@@ -1411,11 +1420,13 @@
     let authMode = 'login';
     window.setAuthMode = mode => {
       authMode = mode === 'register' ? 'register' : 'login';
-      document.getElementById('authNickWrap').classList.toggle('hidden', authMode !== 'register');
+      document.getElementById('authNickWrap')?.classList.toggle('hidden', authMode !== 'register');
       document.getElementById('authSubmitBtn').textContent = authMode === 'register' ? 'Зарегистрироваться' : 'Войти';
-      document.getElementById('authTabLogin').className = `py-1.5 rounded-lg text-xs font-black ${authMode === 'login' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'}`;
-      document.getElementById('authTabRegister').className = `py-1.5 rounded-lg text-xs font-black ${authMode === 'register' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'}`;
-      document.getElementById('authErrorText').textContent = '';
+      const errEl = document.getElementById('authErrorText');
+      const infoEl = document.getElementById('authInfoText');
+      if (errEl) errEl.textContent = '';
+      if (infoEl) infoEl.textContent = '';
+      document.getElementById('authSwitchLoginOnLimitBtn')?.classList.add('hidden');
     };
     window.openAuthModal = () => {
       const loggedIn = !!state.user;
@@ -1442,35 +1453,74 @@
       const password = document.getElementById('authPasswordInput')?.value || '';
       const nick = (document.getElementById('authNickInput')?.value || '').trim() || email.split('@')[0];
       const errEl = document.getElementById('authErrorText');
-      errEl.textContent = '';
-      if (!email || password.length < 6) { errEl.textContent = 'Email и пароль от 6 символов'; return; }
+      const infoEl = document.getElementById('authInfoText');
+      const switchBtn = document.getElementById('authSwitchLoginOnLimitBtn');
+      const submitBtn = document.getElementById('authSubmitBtn');
+      if (errEl) errEl.textContent = '';
+      if (infoEl) infoEl.textContent = '';
+      if (switchBtn) switchBtn.classList.add('hidden');
+      if (submitBtn) submitBtn.disabled = true;
       try {
         const key = email.toLowerCase();
         if (window.StandoffCloud?.configured) {
-          const u = authMode === 'register' ? await window.StandoffCloud.signUp(email, password, nick) : await window.StandoffCloud.signIn(email, password);
-          state.user = { email: u?.email || email, name: u?.user_metadata?.display_name || nick };
-          state.cloudActive = true;
-          localStorage.setItem(ACTIVE_EMAIL_KEY, key);
-          saveState();
-          await window.syncCloudGold(false);
+          if (authMode === 'register') {
+            const res = await window.StandoffCloud.signUp(email, password, nick);
+            const user = res?.user || null;
+            const session = res?.session || null;
+            // Если включено подтверждение email, сессии ещё нет — вход не выполнен
+            if (!session) {
+              window.setAuthMode('login');
+              if (infoEl) {
+                infoEl.textContent = 'Аккаунт создан. Подтвердите почту по ссылке из письма (или отключите Confirm email в Supabase) и войдите.';
+              }
+              showToast('Подтвердите почту для входа', 'info');
+              return;
+            }
+            state.user = { email: user?.email || email, name: user?.user_metadata?.display_name || nick };
+            state.cloudActive = true;
+          } else {
+            const user = await window.StandoffCloud.signIn(email, password);
+            if (!user) throw new Error('Не удалось получить сессию пользователя');
+            state.user = { email: user?.email || email, name: user?.user_metadata?.display_name || nick };
+            state.cloudActive = true;
+          }
         } else {
           const accs = getLocalAccounts();
           if (authMode === 'register') {
-            if (accs[key]) throw new Error('Аккаунт уже существует');
-            accs[key] = { email, name: nick, password, state: { balance: 150, inventory: [{ uid: 'st_' + Date.now(), skinId: 'sm1014_path' }], inbox: [{ id: 'w1', title: 'STANDOFF YOU', body: 'Стартовый бонус 150 G.', unread: true }], stats: { minesPlayed: 0, upgradesDone: 0, casesOpened: 0, rocketPlayed: 0, winsCount: 0, contractsSigned: 0 }, claimedQuests: [], usedPromos: [], chancePresets: DEFAULT_CHANCE_PRESETS.slice(), wheelPos: 'top' } };
+            accs[key] = {
+              email,
+              name: nick,
+              password,
+              state: {
+                balance: 150,
+                inventory: [{ uid: 'st_' + Date.now(), skinId: 'sm1014_path' }],
+                inbox: state.inbox,
+                stats: state.stats,
+                claimedQuests: [],
+                usedPromos: [],
+                chancePresets: DEFAULT_CHANCE_PRESETS.slice(),
+                wheelPos: 'top'
+              }
+            };
             setLocalAccounts(accs);
-          } else {
-            const acc = accs[key];
-            if (!acc) throw new Error('Аккаунт не найден');
-            if (acc.password && acc.password !== password) throw new Error('Неверный пароль');
+          } else if (!accs[key] || (accs[key].password && accs[key].password !== password)) {
+            throw new Error('Неверный email или пароль');
           }
-          localStorage.setItem(ACTIVE_EMAIL_KEY, key);
-          loadState(); saveState();
+          state.user = { email, name: accs[key]?.name || nick };
         }
-        renderHeader(); window.openAuthModal(); showToast(authMode === 'register' ? 'Аккаунт создан' : 'Вход выполнен', 'win');
+        localStorage.setItem(ACTIVE_EMAIL_KEY, key);
+        loadState(); saveState(); renderHeader(); window.openAuthModal(); showToast('Вход выполнен', 'win');
       } catch (e) {
-        errEl.textContent = e?.message || 'Ошибка авторизации';
-        SoundFX.error();
+        const rawMsg = String(e?.message || 'Ошибка авторизации');
+        const isRateLimit = /rate limit|too many requests|429/i.test(rawMsg);
+        if (errEl) {
+          errEl.textContent = isRateLimit
+            ? 'Лимит писем Supabase исчерпан (подождите ~1 час или отключите Confirm email в Supabase → Auth → Providers → Email). Если аккаунт уже создан — войдите.'
+            : rawMsg;
+        }
+        if (switchBtn && authMode === 'register') switchBtn.classList.remove('hidden');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
     };
 

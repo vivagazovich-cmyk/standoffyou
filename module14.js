@@ -199,4 +199,61 @@
   window.addEventListener('load', () => {
     setTimeout(applyTheme, 200);
   }, { once: true });
+ /* Мобильная адаптация (Фикс обрезанного интерфейса на телефонах) */
+  if (!document.getElementById('syMobileFixStyle')) {
+    const mStyle = document.createElement('style');
+    mStyle.id = 'syMobileFixStyle';
+    mStyle.textContent = `
+      @media (max-width: 768px) {
+        html, body {
+          max-width: 100vw !important;
+          overflow-x: hidden !important;
+        }
+        header {
+          flex-wrap: wrap !important;
+          gap: 6px !important;
+          padding: 8px 10px !important;
+        }
+        header button, header a {
+          padding: 6px 9px !important;
+          font-size: 12px !important;
+        }
+        main, section, .container, [class*="max-w-"] {
+          max-width: 100vw !important;
+          padding-left: 8px !important;
+          padding-right: 8px !important;
+          box-sizing: border-box !important;
+        }
+        /* Сетки кейсов и инвентаря в 2 колонки на телефоне */
+        [class*="grid-cols-3"], [class*="grid-cols-4"], [class*="grid-cols-5"], [class*="grid-cols-6"] {
+          grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          gap: 8px !important;
+        }
+        /* Модальные окна строго по ширине экрана */
+        .modal, [role="dialog"], [class*="modal-content"], [class*="modal-body"] {
+          width: calc(100vw - 16px) !important;
+          max-width: calc(100vw - 16px) !important;
+          max-height: 88vh !important;
+          overflow-y: auto !important;
+          box-sizing: border-box !important;
+        }
+        /* Живой чат не перекрывает весь экран телефона */
+        #sy-m10-chat-box, [id*="chat-box"] {
+          width: calc(100vw - 16px) !important;
+          right: 8px !important;
+          left: 8px !important;
+          bottom: 8px !important;
+          max-height: 55vh !important;
+        }
+        /* Плашка таймера Admin Abuse компактно в 2 строки */
+        #sy-m17-abuse-countdown {
+          flex-wrap: wrap !important;
+          text-align: center !important;
+          font-size: 11px !important;
+          padding: 6px 8px !important;
+        }
+      }
+    `;
+    document.head.appendChild(mStyle);
+  }
 })();

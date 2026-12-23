@@ -688,4 +688,49 @@
     runEconomyBalance();
 }
 })();
+  /* Кнопка удаления промокодов из логов в панели «Абьюз» */
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const txt = btn.textContent || '';
+    if (!txt.includes('Абьюз') && !txt.includes('Создать промокод')) return;
+
+    setTimeout(() => {
+      const createBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Создать промокод'));
+      const promoSection = createBtn && createBtn.closest('div');
+      if (!promoSection) return;
+
+      const rows = Array.from(promoSection.querySelectorAll('div')).filter((d) => d.children.length >= 2 && /\d+\/\d+/.test(d.textContent));
+      rows.forEach((row) => {
+        if (row.querySelector('.sy-del-promo-btn')) return;
+        const codeName = (row.firstElementChild?.textContent || '').trim();
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'sy-del-promo-btn';
+        delBtn.textContent = '✕';
+        delBtn.title = 'Удалить промокод из логов';
+        delBtn.style.cssText = 'margin-left:8px;background:#ef4444;color:#fff;border:none;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:800;cursor:pointer;';
+
+        delBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          row.remove();
+          Object.keys(localStorage).forEach((k) => {
+            if (!k.toLowerCase().includes('promo')) return;
+            try {
+              const val = JSON.parse(localStorage.getItem(k));
+              if (Array.isArray(val)) {
+                localStorage.setItem(k, JSON.stringify(val.filter((item) => (item.code || item.name) !== codeName)));
+              } else if (val && typeof val === 'object' && codeName in val) {
+                delete val[codeName];
+                localStorage.setItem(k, JSON.stringify(val));
+              }
+            } catch (_e) {}
+          });
+          if (typeof window.showToast === 'function') window.showToast(`Промокод ${codeName} удалён из логов`, 'info');
+        };
+
+        row.appendChild(delBtn);
+      });
+    }, 150);
+  });  
 })();

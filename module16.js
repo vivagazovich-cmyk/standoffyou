@@ -688,49 +688,63 @@
     runEconomyBalance();
 }
 })();
-  /* Кнопка удаления промокодов из логов в панели «Абьюз» */
+  /* Кнопка удаления промокодов и очистки логов в панели «Абьюз» */
+  function attachPromoDeleteButtons() {
+    const createBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Создать промокод'));
+    if (!createBtn) return;
+    const promoSection = createBtn.parentElement;
+    if (!promoSection) return;
+
+    const rows = Array.from(promoSection.querySelectorAll('div')).filter((d) => /\(\d+\)/.test(d.textContent) && d.children.length >= 2);
+    rows.forEach((row) => {
+      if (row.querySelector('.sy-del-promo-btn')) return;
+      const codeName = (row.firstElementChild?.textContent || '').trim();
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'sy-del-promo-btn';
+      delBtn.textContent = '✕';
+      delBtn.style.cssText = 'margin-left:8px;background:#ef4444;color:#fff;border:none;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:800;cursor:pointer;';
+
+      delBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        row.remove();
+        Object.keys(localStorage).forEach((k) => {
+          if (!k.toLowerCase().includes('promo')) return;
+          try {
+            const val = JSON.parse(localStorage.getItem(k));
+            if (Array.isArray(val)) {
+              localStorage.setItem(k, JSON.stringify(val.filter((item) => String(item.code || item.name || '').toLowerCase() !== codeName.toLowerCase())));
+            } else if (val && typeof val === 'object') {
+              Object.keys(val).forEach((pk) => { if (pk.toLowerCase() === codeName.toLowerCase()) delete val[pk]; });
+              localStorage.setItem(k, JSON.stringify(val));
+            }
+          } catch (_e) {}
+        });
+        if (typeof window.showToast === 'function') window.showToast(`Промокод ${codeName} удалён`, 'info');
+      };
+      row.appendChild(delBtn);
+    });
+
+    if (rows.length > 0 && !promoSection.querySelector('.sy-clear-all-promos')) {
+      const clearAll = document.createElement('button');
+      clearAll.type = 'button';
+      clearAll.className = 'sy-clear-all-promos';
+      clearAll.textContent = '🗑 Очистить все логи промокодов';
+      clearAll.style.cssText = 'width:100%;margin-top:8px;background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);border-radius:7px;padding:6px;font-size:12px;font-weight:700;cursor:pointer;';
+      clearAll.onclick = () => {
+        rows.forEach((r) => r.remove());
+        clearAll.remove();
+        Object.keys(localStorage).forEach((k) => { if (k.toLowerCase().includes('promo')) localStorage.removeItem(k); });
+        if (typeof window.showToast === 'function') window.showToast('Все логи промокодов очищены', 'info');
+      };
+      promoSection.appendChild(clearAll);
+    }
+  }
+
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
-    if (!btn) return;
-    const txt = btn.textContent || '';
-    if (!txt.includes('Абьюз') && !txt.includes('Создать промокод')) return;
-
-    setTimeout(() => {
-      const createBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.includes('Создать промокод'));
-      const promoSection = createBtn && createBtn.closest('div');
-      if (!promoSection) return;
-
-      const rows = Array.from(promoSection.querySelectorAll('div')).filter((d) => d.children.length >= 2 && /\d+\/\d+/.test(d.textContent));
-      rows.forEach((row) => {
-        if (row.querySelector('.sy-del-promo-btn')) return;
-        const codeName = (row.firstElementChild?.textContent || '').trim();
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'sy-del-promo-btn';
-        delBtn.textContent = '✕';
-        delBtn.title = 'Удалить промокод из логов';
-        delBtn.style.cssText = 'margin-left:8px;background:#ef4444;color:#fff;border:none;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:800;cursor:pointer;';
-
-        delBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          row.remove();
-          Object.keys(localStorage).forEach((k) => {
-            if (!k.toLowerCase().includes('promo')) return;
-            try {
-              const val = JSON.parse(localStorage.getItem(k));
-              if (Array.isArray(val)) {
-                localStorage.setItem(k, JSON.stringify(val.filter((item) => (item.code || item.name) !== codeName)));
-              } else if (val && typeof val === 'object' && codeName in val) {
-                delete val[codeName];
-                localStorage.setItem(k, JSON.stringify(val));
-              }
-            } catch (_e) {}
-          });
-          if (typeof window.showToast === 'function') window.showToast(`Промокод ${codeName} удалён из логов`, 'info');
-        };
-
-        row.appendChild(delBtn);
-      });
-    }, 150);
+    if (btn && (btn.textContent.includes('Абьюз') || btn.textContent.includes('Создать промокод'))) {
+      setTimeout(attachPromoDeleteButtons, 150);
+    }
   });  
 })();

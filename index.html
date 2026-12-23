@@ -2,48 +2,1138 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Мы на обновлении</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>STANDOFF YOU — Tactical Economy Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg-obsidian: #04060b;
+      --gold: #f5b041;
+      --emerald: #10b981;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
-      height: 100%;
-      background: #05070c;
+      margin: 0; padding: 0;
+      background-color: var(--bg-obsidian);
       color: #f8fafc;
-      font-family: Inter, system-ui, -apple-system, sans-serif;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      text-align: center;
-      padding: 24px;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden; min-height: 100vh;
     }
-    .box {
-      max-width: 640px;
+    body::before {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(ellipse 65% 45% at 12% 0%, rgba(245, 176, 65, 0.16), transparent 60%),
+        radial-gradient(ellipse 55% 40% at 90% 14%, rgba(16, 185, 129, 0.13), transparent 55%),
+        radial-gradient(ellipse 60% 45% at 50% 100%, rgba(56, 189, 248, 0.08), transparent 60%),
+        linear-gradient(180deg, #070b14 0%, #030509 100%);
     }
-    h1 {
-      font-size: clamp(32px, 6vw, 56px);
-      font-weight: 900;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: #fde047;
-      margin-bottom: 16px;
+    body > * { position: relative; z-index: 1; }
+    .font-display { font-family: 'Chakra Petch', 'Inter', sans-serif; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .tactical-card {
+      background: linear-gradient(160deg, rgba(23, 33, 56, 0.92) 0%, rgba(9, 13, 23, 0.97) 100%);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(245, 176, 65, 0.18);
+      border-radius: 24px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
     }
-    .sub {
-      font-size: clamp(18px, 3vw, 24px);
-      color: #e2e8f0;
-      margin-bottom: 12px;
+    .sub-panel {
+      background: linear-gradient(180deg, rgba(11, 17, 30, 0.94) 0%, rgba(6, 9, 16, 0.98) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 18px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
     }
-    .thanks {
-      font-size: clamp(15px, 2.2vw, 18px);
-      color: #94a3b8;
+    .glass-header {
+      background: rgba(5, 8, 15, 0.88);
+      backdrop-filter: blur(22px);
+      border-bottom: 1px solid rgba(245, 176, 65, 0.18);
+    }
+    .gold-pill {
+      background: linear-gradient(135deg, rgba(245, 176, 65, 0.25) 0%, rgba(180, 105, 15, 0.15) 100%);
+      border: 1px solid rgba(245, 176, 65, 0.58);
+      box-shadow: 0 0 24px rgba(245, 176, 65, 0.18);
+    }
+    .btn-gold {
+      background: linear-gradient(135deg, #fef08a 0%, #f5b041 50%, #d97706 100%);
+      color: #07090f;
+      box-shadow: 0 8px 24px rgba(245, 176, 65, 0.28);
+      transition: transform 0.14s ease, filter 0.2s ease;
+    }
+    .btn-gold:hover:not(:disabled) { filter: brightness(1.06); }
+    .btn-gold:active:not(:disabled) { transform: scale(0.97); }
+    .btn-emerald {
+      background: linear-gradient(135deg, #6ee7b7 0%, #10b981 55%, #059669 100%);
+      color: #04120c;
+      box-shadow: 0 10px 28px rgba(16, 185, 129, 0.3);
+      transition: transform 0.14s ease, filter 0.2s ease;
+    }
+    .btn-emerald:hover:not(:disabled) { filter: brightness(1.06); }
+    .btn-emerald:active:not(:disabled) { transform: scale(0.97); }
+
+    .skin-card {
+      position: relative; overflow: hidden;
+      background:
+        radial-gradient(ellipse 85% 65% at 50% 25%, var(--rar-glow, rgba(148, 163, 184, 0.16)), transparent 75%),
+        linear-gradient(180deg, rgba(17, 25, 42, 0.96) 0%, rgba(8, 12, 21, 0.99) 100%);
+      border: 1px solid var(--rar-border, rgba(100, 116, 139, 0.38));
+      transition: transform 0.15s ease, box-shadow 0.2s ease;
+    }
+    .skin-card::after {
+      content: ''; position: absolute; left: 16%; right: 16%; bottom: 0; height: 2px; border-radius: 99px;
+      background: var(--rar-color, #94a3b8); box-shadow: 0 0 10px var(--rar-color, #94a3b8);
+    }
+    .skin-card:hover { transform: translateY(-2px); box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48); }
+    .rarity-common { --rar-color: #94a3b8; --rar-border: rgba(148, 163, 184, 0.32); --rar-glow: rgba(148, 163, 184, 0.14); }
+    .rarity-uncommon { --rar-color: #38bdf8; --rar-border: rgba(56, 189, 248, 0.42); --rar-glow: rgba(56, 189, 248, 0.18); }
+    .rarity-rare { --rar-color: #3b82f6; --rar-border: rgba(59, 130, 246, 0.48); --rar-glow: rgba(59, 130, 246, 0.22); }
+    .rarity-epic { --rar-color: #a855f7; --rar-border: rgba(168, 85, 247, 0.52); --rar-glow: rgba(168, 85, 247, 0.24); }
+    .rarity-legendary { --rar-color: #ec4899; --rar-border: rgba(236, 72, 153, 0.56); --rar-glow: rgba(236, 72, 153, 0.26); }
+    .rarity-arcane { --rar-color: #ef4444; --rar-border: rgba(239, 68, 68, 0.62); --rar-glow: rgba(239, 68, 68, 0.30); }
+    .rarity-nameless { --rar-color: #fbbf24; --rar-border: rgba(251, 191, 36, 0.85); --rar-glow: rgba(251, 191, 36, 0.36); }
+
+    @keyframes microPulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+    .live-dot { box-shadow: 0 0 10px rgba(16, 185, 129, 0.9); animation: microPulse 1.6s infinite; }
+
+    .mine-cell {
+      aspect-ratio: 1 / 1; border-radius: 14px;
+      background: linear-gradient(155deg, #1b253c 0%, #0e1422 100%);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      transition: transform 0.12s ease, border-color 0.16s ease;
+    }
+    .mine-cell.safe { background: radial-gradient(circle, rgba(52, 211, 153, 0.35), rgba(5, 150, 105, 0.18) 70%); border-color: #34d399; }
+    .mine-cell.boom { background: radial-gradient(circle, rgba(239, 68, 68, 0.55), rgba(127, 29, 29, 0.35) 75%); border-color: #f87171; }
+    .mine-cell.reveal-mine { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.42); opacity: 0.72; }
+
+    .case-card {
+      position: relative; overflow: hidden;
+      background: radial-gradient(ellipse 80% 55% at 50% 0%, var(--case-glow, rgba(245, 176, 65, 0.16)), transparent 70%), linear-gradient(175deg, #111829 0%, #090d16 100%);
+      border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 20px;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .case-card:hover { transform: translateY(-3px); border-color: var(--case-accent, rgba(245, 176, 65, 0.55)); }
+
+    .contract-slot {
+      aspect-ratio: 1 / 0.85; border-radius: 14px;
+      background: rgba(7, 10, 18, 0.75); border: 1px dashed rgba(148, 163, 184, 0.28);
+    }
+    .contract-slot.filled { border-style: solid; border-color: rgba(245, 176, 65, 0.55); background: #121a2d; }
+
+    input[type="range"].tactical-slider {
+      -webkit-appearance: none; appearance: none; height: 8px; border-radius: 999px;
+      background: linear-gradient(90deg, #ef4444 0%, #f5b041 38%, #10b981 100%);
+    }
+    input[type="range"].tactical-slider::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 20px; height: 20px; border-radius: 999px;
+      background: #f8fafc; border: 3px solid #10b981; cursor: pointer;
     }
   </style>
 </head>
-<body>
-  <div class="box">
-    <h1>Мы на обновлении</h1>
-    <p class="sub">Подождите, пока мы закончим обновление</p>
-    <p class="thanks">Спасибо за терпеливость</p>
+<body class="min-h-screen flex flex-col text-slate-100">
+
+  <!-- Global Banner -->
+  <div id="globalBanner" class="hidden sticky top-0 z-50 bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500 text-slate-950 px-3 py-2 text-xs font-black flex items-center justify-between gap-2 shadow-xl">
+    <div class="flex items-center gap-2 min-w-0">
+      <span class="shrink-0 text-sm">📢</span>
+      <span id="globalBannerText" class="truncate"></span>
+    </div>
+    <button onclick="window.dismissGlobalBanner()" class="px-2 py-0.5 rounded-lg bg-slate-950/15 text-slate-950 font-black text-[11px] shrink-0">✕</button>
   </div>
+
+  <!-- Header -->
+  <header class="glass-header sticky top-0 z-40">
+    <div class="max-w-5xl mx-auto px-3 py-2.5 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="px-2 py-1 rounded-xl bg-emerald-500/12 border border-emerald-400/35 flex items-center gap-1.5 shrink-0" title="Игроков онлайн">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot"></span>
+          <span id="onlineCounterText" class="font-display text-[11px] font-bold text-emerald-300 tabular-nums">1</span>
+        </div>
+
+        <button onclick="window.switchTab('cases')" class="flex items-center gap-2.5 shrink-0 group focus:outline-none" title="STANDOFF YOU">
+          <div class="relative rounded-full p-0.5 bg-gradient-to-br from-yellow-200 via-amber-500 to-amber-900 shadow-[0_0_24px_rgba(245,176,65,0.42)] transition">
+            <svg class="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-full" viewBox="0 0 100 100">
+              <defs>
+                <radialGradient id="syLogoBg" cx="50%" cy="35%" r="65%">
+                  <stop offset="0%" stop-color="#2c210e" />
+                  <stop offset="100%" stop-color="#05070c" />
+                </radialGradient>
+                <linearGradient id="syLogoGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#fef08a" />
+                  <stop offset="50%" stop-color="#f5b041" />
+                  <stop offset="100%" stop-color="#b45309" />
+                </linearGradient>
+              </defs>
+              <circle cx="50" cy="50" r="49" fill="url(#syLogoBg)" />
+              <circle cx="50" cy="50" r="44" fill="none" stroke="url(#syLogoGold)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.7" />
+              <path d="M50 13 L75 47 L61 47 L61 66 L39 66 L39 47 L25 47 Z" fill="url(#syLogoGold)" />
+              <path d="M50 37 L62 56 L56 56 L56 75 L44 75 L44 56 L38 56 Z" fill="#07090f" stroke="url(#syLogoGold)" stroke-width="2" />
+              <text x="50" y="90" text-anchor="middle" fill="#fde047" font-size="7.2" font-weight="900" letter-spacing="0.7">STANDOFF YOU</text>
+            </svg>
+          </div>
+          <div class="hidden sm:block text-left leading-none">
+            <div class="font-display text-sm font-bold tracking-wider bg-gradient-to-r from-yellow-200 via-amber-400 to-emerald-300 bg-clip-text text-transparent">STANDOFF YOU</div>
+            <div class="text-[10px] font-semibold tracking-widest text-slate-400 uppercase mt-0.5">Tactical Arena</div>
+          </div>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1.5 min-w-0">
+        <div class="gold-pill rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+          <svg class="w-4 h-4 shrink-0 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)]" viewBox="0 0 28 28" fill="none">
+            <defs>
+              <radialGradient id="syCoinGrad" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stop-color="#fef9c3" />
+                <stop offset="45%" stop-color="#f5b041" />
+                <stop offset="100%" stop-color="#92400e" />
+              </radialGradient>
+            </defs>
+            <circle cx="14" cy="14" r="12" fill="url(#syCoinGrad)" stroke="#fde047" stroke-width="1.3" />
+            <circle cx="14" cy="14" r="8.5" fill="none" stroke="#78350f" stroke-width="1.1" stroke-dasharray="2 2" />
+            <path d="M14 7.5 L18.8 14 L14 20.5 L9.2 14 Z" fill="#451a03" fill-opacity="0.35" stroke="#fef08a" stroke-width="1.2" />
+            <circle cx="14" cy="14" r="2.2" fill="#fef9c3" />
+          </svg>
+          <span id="headerBalance" class="font-display text-xs sm:text-sm font-bold text-amber-300 tabular-nums">150 G</span>
+          <button onclick="window.openTopUpModal()" class="ml-0.5 w-5 h-5 rounded-lg btn-gold font-black text-xs flex items-center justify-center leading-none">+</button>
+        </div>
+
+        <button id="headerAbuseBtn" onclick="window.openAbuseModal()" class="hidden px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-500/60 text-rose-200 font-black text-[11px] shrink-0">🛡 Абьюз</button>
+        <button id="soundToggleBtn" onclick="window.toggleSound()" class="p-2 rounded-xl bg-[#101726]/90 border border-slate-700/60 text-amber-300 w-8 h-8 flex items-center justify-center shrink-0"><span id="soundToggleIcon" class="text-sm leading-none">🔊</span></button>
+        <button id="desktopModeBtn" onclick="window.toggleDesktopMode()" class="px-2 py-1.5 rounded-xl bg-[#101726]/90 border border-slate-700/60 text-slate-200 text-[10px] font-black h-8 flex items-center justify-center shrink-0">🖥️ ПК</button>
+        <button onclick="window.openInboxModal()" class="relative p-2 rounded-xl bg-[#101726]/90 border border-slate-700/60 text-slate-200 shrink-0">✉
+          <span id="inboxBadge" class="hidden absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">0</span>
+        </button>
+        <button onclick="window.openAuthModal()" class="px-2.5 py-1.5 rounded-xl bg-[#101726]/90 border border-slate-700/60 text-xs font-extrabold text-white flex items-center gap-1.5 shrink-0">
+          <span id="cloudDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span id="headerUserLabel" class="hidden sm:inline max-w-[110px] truncate">Войти</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="border-t border-slate-800/70 bg-[#04060b]/85 px-3 py-1.5 flex items-center gap-2 overflow-hidden">
+      <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[9px] font-black shrink-0 flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 live-dot"></span>LIVE
+      </span>
+      <div id="liveTicker" class="flex items-center gap-2 overflow-x-auto no-scrollbar text-[10px] whitespace-nowrap"></div>
+    </div>
+
+    <nav class="max-w-5xl mx-auto px-2 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      <button data-tab="upgrader" onclick="window.switchTab('upgrader')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Апгрейдер</button>
+      <button data-tab="cases" onclick="window.switchTab('cases')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Кейсы</button>
+      <button data-tab="contracts" onclick="window.switchTab('contracts')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Контракты</button>
+      <button data-tab="mines" onclick="window.switchTab('mines')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Мины</button>
+      <button data-tab="rocket" onclick="window.switchTab('rocket')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Ракета</button>
+      <button data-tab="quests" onclick="window.switchTab('quests')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Квесты <span id="questsReadyBadge" class="hidden px-1.5 rounded-full bg-emerald-400 text-slate-950 text-[9px]">0</span></button>
+      <button data-tab="leaderboard" onclick="window.switchTab('leaderboard')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Лидеры</button>
+      <button data-tab="inventory" onclick="window.switchTab('inventory')" class="tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0">Склад</button>
+    </nav>
+  </header>
+
+  <main class="flex-1 max-w-5xl w-full mx-auto px-3 py-4 space-y-4">
+    <!-- 1. UPGRADER -->
+    <section id="tab-upgrader" class="space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h1 class="font-display text-lg sm:text-xl font-bold uppercase">Апгрейдер скинов</h1>
+            <p class="text-[11px] text-slate-400">Точная геометрия сектора: 0.01% = 0.036°.</p>
+          </div>
+          <div class="flex items-center gap-1 p-1 rounded-xl bg-[#070a12] border border-slate-800">
+            <button id="posTopBtn" onclick="window.setWheelPos('top')" class="px-3 py-1 rounded-lg text-[11px] font-extrabold border">Сверху</button>
+            <button id="posBottomBtn" onclick="window.setWheelPos('bottom')" class="px-3 py-1 rounded-lg text-[11px] font-extrabold border">Снизу</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+          <div class="md:col-span-5 flex justify-center">
+            <div id="wheelRingWrap" class="relative w-[276px] h-[276px] rounded-full flex items-center justify-center">
+              <svg width="276" height="276" viewBox="0 0 280 280">
+                <circle cx="140" cy="140" r="132" fill="#070a12" stroke="#334155" stroke-width="5" />
+                <g id="wheelTicksGroup"></g>
+                <circle cx="140" cy="140" r="108" fill="none" stroke="rgba(30,41,59,0.7)" stroke-width="18" />
+                <path id="wheelWinArc" d="" fill="none" stroke="#10b981" stroke-width="18" />
+                <circle cx="140" cy="140" r="84" fill="#090d16" stroke="rgba(148,163,184,0.22)" stroke-width="1.5" />
+              </svg>
+              <div id="upgraderNeedleWrap" class="pointer-events-none absolute inset-0 flex items-start justify-center" style="transform:rotate(0deg)">
+                <div class="h-0 w-0 border-l-[7px] border-r-[7px] border-t-[13px] border-l-transparent border-r-transparent border-t-amber-300"></div>
+              </div>
+              <div class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+                <span class="text-[9px] uppercase tracking-widest text-slate-400">Шанс победы</span>
+                <div id="wheelChanceLabel" class="font-display text-3xl font-bold text-white tabular-nums">48.00%</div>
+                <div id="wheelMultLabel" class="text-[11px] font-extrabold text-amber-300">x2.00 • 172.8°</div>
+                <div id="wheelOddsLabel" class="mt-1 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/30 text-[9px] font-bold text-emerald-300">1 из 2</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="md:col-span-7 space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div class="sub-panel p-3 flex flex-col items-center text-center gap-1 min-h-[124px] justify-center">
+                <div class="text-[9px] font-black uppercase text-amber-300">Ваш скин</div>
+                <div id="upgraderSourceCard" class="flex flex-col items-center gap-1 w-full"></div>
+              </div>
+              <div class="sub-panel p-3 flex flex-col items-center text-center gap-1 min-h-[124px] justify-center">
+                <div class="text-[9px] font-black uppercase text-emerald-300">Цель</div>
+                <div id="upgraderTargetCard" class="flex flex-col items-center gap-1 w-full"></div>
+              </div>
+            </div>
+
+            <div class="sub-panel p-3.5 space-y-2.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-400 font-bold">Точный шанс по цене скинов</span>
+                <span id="upgraderChanceText" class="font-display font-bold text-emerald-300">48.00%</span>
+              </div>
+              <input id="upgraderChanceSlider" type="range" min="0.01" max="80" step="0.01" value="48" oninput="window.onChanceSlider(this.value)" class="tactical-slider w-full" />
+              <div class="flex items-center gap-1.5">
+                <div id="chancePresetsRow" class="flex items-center gap-1.5 flex-1"></div>
+                <button type="button" onclick="window.toggleChanceSettings()" class="px-2.5 py-1.5 rounded-xl bg-[#141d31] border border-slate-700 text-[11px] font-extrabold text-amber-300">⚙️ Свои</button>
+              </div>
+              <div id="chanceSettingsPanel" class="hidden bg-[#060911] border border-amber-500/35 rounded-xl p-2.5 space-y-2">
+                <div class="grid grid-cols-4 gap-1.5">
+                  <input id="presetInput0" type="number" min="5" max="80" class="bg-[#101726] border border-slate-700 rounded-lg px-2 py-1 text-xs text-center text-white" />
+                  <input id="presetInput1" type="number" min="5" max="80" class="bg-[#101726] border border-slate-700 rounded-lg px-2 py-1 text-xs text-center text-white" />
+                  <input id="presetInput2" type="number" min="5" max="80" class="bg-[#101726] border border-slate-700 rounded-lg px-2 py-1 text-xs text-center text-white" />
+                  <input id="presetInput3" type="number" min="5" max="80" class="bg-[#101726] border border-slate-700 rounded-lg px-2 py-1 text-xs text-center text-white" />
+                </div>
+                <button type="button" onclick="window.saveChancePresets()" class="w-full py-1.5 rounded-lg btn-gold font-black text-xs">Сохранить кнопки</button>
+              </div>
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span id="upgraderStatusText">Выберите цель и запустите апгрейд</span>
+                <span id="upgraderAngleReadout" class="font-mono text-amber-300">0.0°</span>
+              </div>
+            </div>
+
+            <button id="startUpgradeBtn" onclick="window.startUpgrade()" class="w-full py-3.5 rounded-2xl btn-emerald font-display font-bold text-sm uppercase">Запустить апгрейд</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tactical-card p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-5 space-y-2.5">
+          <h2 class="font-display text-sm font-bold uppercase text-amber-300 border-b border-slate-800 pb-2">Мои скины</h2>
+          <div id="upgradeMySkinsGrid" class="grid grid-cols-2 gap-2.5 max-h-[380px] overflow-y-auto no-scrollbar"></div>
+        </div>
+        <div class="lg:col-span-7 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+            <h2 class="font-display text-sm font-bold uppercase text-emerald-300">Цель апгрейда</h2>
+            <div class="flex gap-2">
+              <input id="upgradeSearchInput" type="text" placeholder="Поиск..." oninput="window.renderArena()" class="w-36 bg-[#070a12] border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white" />
+              <select id="upgradeSortSelect" onchange="window.renderArena()" class="bg-[#070a12] border border-slate-700 rounded-xl px-2 py-1.5 text-xs text-white">
+                <option value="price-asc">Цена ↑</option>
+                <option value="price-desc">Цена ↓</option>
+              </select>
+            </div>
+          </div>
+          <div id="rarityChips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"></div>
+          <div id="upgradeTargetsGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[340px] overflow-y-auto no-scrollbar"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. CASES -->
+    <section id="tab-cases" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="font-display text-lg font-bold uppercase">Кейсы STANDOFF YOU</h2>
+          <div class="flex gap-1 bg-[#070a12] p-1 rounded-xl border border-slate-800">
+            <button id="caseQty1Btn" onclick="window.setCaseQty(1)" class="px-3.5 py-1.5 rounded-lg text-xs font-black">x1</button>
+            <button id="caseQty5Btn" onclick="window.setCaseQty(5)" class="px-3.5 py-1.5 rounded-lg text-xs font-black">x5</button>
+          </div>
+        </div>
+        <div id="casesGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+      </div>
+    </section>
+
+    <!-- 3. CONTRACTS -->
+    <section id="tab-contracts" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-display text-lg font-bold uppercase">Контракты (Trade-Up)</h2>
+          <div class="flex gap-2">
+            <button onclick="window.clearContract()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold">Очистить</button>
+            <button onclick="window.autoFillContract()" class="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-xs font-black text-amber-300">Авто-заполнить</button>
+          </div>
+        </div>
+        <div id="contractSlotsGrid" class="grid grid-cols-5 sm:grid-cols-10 gap-2"></div>
+        <div class="sub-panel p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex gap-4">
+            <span>Слотов: <strong id="contractCountText">0 / 10</strong></span>
+            <span>Сумма: <strong id="contractTotalText" class="text-amber-300">0 G</strong></span>
+            <span>Дроп: <strong id="contractRangeText" class="text-emerald-300">0 G — 0 G</strong></span>
+          </div>
+          <button id="signContractBtn" onclick="window.signContract()" disabled class="px-5 py-2.5 rounded-xl btn-emerald font-display font-bold uppercase disabled:opacity-40">Подписать</button>
+        </div>
+        <div id="contractResultBox" class="hidden sub-panel border-emerald-400/45 p-3 text-center text-xs font-bold"></div>
+        <div id="contractInventoryGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5 max-h-[280px] overflow-y-auto no-scrollbar"></div>
+      </div>
+    </section>
+
+    <!-- 4. MINES -->
+    <section id="tab-mines" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+        <div class="md:col-span-5 space-y-3">
+          <h2 class="font-display text-lg font-bold uppercase">Мины 5×5</h2>
+          <div class="grid grid-cols-2 gap-2.5">
+            <input id="minesBetInput" type="number" min="1" value="10" class="bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-sm font-bold text-white" />
+            <select id="minesCountSelect" class="bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-sm font-bold text-white">
+              <option value="2">2 мины</option><option value="3" selected>3 мины</option><option value="5">5 мин</option><option value="8">8 мин</option><option value="12">12 мин</option><option value="18">18 мин</option>
+            </select>
+          </div>
+          <div class="grid grid-cols-3 gap-2 sub-panel p-2.5 text-center">
+            <div><div class="text-[9px] text-slate-400">Текущий</div><div id="minesMultDisplay" class="font-display text-sm font-bold text-emerald-400">x1.00</div></div>
+            <div><div class="text-[9px] text-slate-400">След. шаг</div><div id="minesNextMultDisplay" class="font-display text-sm font-bold text-sky-300">x1.09</div></div>
+            <div><div class="text-[9px] text-slate-400">Выплата</div><div id="minesPayoutDisplay" class="font-display text-sm font-bold text-amber-300">0 G</div></div>
+          </div>
+          <button id="minesStartBtn" onclick="window.startMines()" class="w-full py-3 rounded-xl btn-gold font-display font-bold text-sm uppercase">Начать раунд</button>
+          <button id="minesCashoutBtn" onclick="window.cashoutMines()" disabled class="w-full py-3 rounded-xl btn-emerald font-display font-bold text-sm uppercase disabled:opacity-40">Забрать выигрыш</button>
+          <div id="minesStatusText" class="text-xs text-slate-400 text-center">Ожидание старта</div>
+        </div>
+        <div class="md:col-span-7 flex justify-center">
+          <div class="w-full max-w-[390px] p-3 rounded-2xl bg-[#070b14] border border-slate-800">
+            <div id="minesBoard" class="w-full grid grid-cols-5 gap-2"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. ROCKET -->
+    <section id="tab-rocket" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-3.5">
+        <div class="flex justify-between items-center">
+          <h2 class="font-display text-lg font-bold uppercase">Ракета (Crash)</h2>
+          <div id="rocketHistory" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-[280px]"></div>
+        </div>
+        <div class="relative h-60 rounded-2xl bg-[#060912] border border-slate-800 overflow-hidden flex items-center justify-center">
+          <canvas id="rocketCanvas" class="w-full h-full block"></canvas>
+          <div class="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
+            <div id="rocketMultText" class="font-display text-5xl font-bold text-amber-300 tabular-nums">1.00x</div>
+            <div id="rocketStateText" class="mt-1.5 px-3 py-0.5 rounded-full bg-slate-900/80 text-xs font-bold text-slate-300">Готово к запуску</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <input id="rocketBetInput" type="number" min="1" value="10" class="sm:col-span-5 bg-[#070a12] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white" />
+          <input id="rocketAutoCashout" type="number" min="0" step="0.1" value="0" placeholder="Авто-кэшаут" class="sm:col-span-3 bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-bold text-emerald-300" />
+          <button id="rocketActionBtn" onclick="window.handleRocketAction()" class="sm:col-span-4 py-2.5 rounded-xl btn-gold font-display font-bold text-sm uppercase">Запустить</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. QUESTS -->
+    <section id="tab-quests" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <h2 class="font-display text-lg font-bold uppercase">Боевые квесты</h2>
+        <div id="questsList" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+      </div>
+    </section>
+
+    <!-- 7. LEADERBOARD -->
+    <section id="tab-leaderboard" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="font-display text-lg font-bold uppercase">Таблица лидеров</h2>
+          <button onclick="window.renderLeaderboard()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-bold text-amber-300">↻ Обновить</button>
+        </div>
+        <div id="leaderboardList" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- 8. INVENTORY -->
+    <section id="tab-inventory" class="hidden space-y-4">
+      <div class="tactical-card p-4 sm:p-5 space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-3">
+          <h2 class="font-display text-lg font-bold uppercase">Ваш склад</h2>
+          <div class="flex gap-2 text-xs">
+            <span class="px-3 py-1.5 rounded-xl sub-panel">Скинов: <strong id="invCountText">0</strong></span>
+            <span class="px-3 py-1.5 rounded-xl sub-panel text-emerald-300">Цена: <strong id="invValueText">0 G</strong></span>
+            <span class="px-3 py-1.5 rounded-xl gold-pill text-amber-300 font-display font-bold" id="invBalanceText">150 G</span>
+          </div>
+        </div>
+        <div id="inventoryGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"></div>
+      </div>
+      <div class="tactical-card p-4 sm:p-5 space-y-3">
+        <h3 id="catalogCountTitle" class="font-display text-sm font-bold uppercase">Полный каталог скинов</h3>
+        <div id="fullCatalogGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5 max-h-[380px] overflow-y-auto no-scrollbar"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] px-4 py-2.5 rounded-2xl text-xs font-black border max-w-[92vw] text-center"></div>
+
+  <!-- Case Modal -->
+  <div id="caseModal" class="hidden fixed inset-0 z-50 bg-[#04070e]/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="tactical-card w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden bg-[#070b14]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 shrink-0">
+        <div><h3 id="caseModalTitle" class="font-display text-base sm:text-lg font-bold uppercase text-white">Кейс</h3><p id="caseModalSubtitle" class="text-[11px] text-slate-400"></p></div>
+        <button onclick="window.closeCaseModal()" class="w-8 h-8 rounded-xl bg-slate-800 font-black">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto no-scrollbar p-4 sm:p-5 space-y-4">
+        <div class="rounded-2xl bg-[#05080f] border border-slate-800 p-4 min-h-[156px] flex flex-col items-center justify-center">
+          <div id="caseHeroPreview" class="text-center space-y-1"></div>
+        </div>
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+          <div class="grid grid-cols-3 bg-[#0a101d] border border-slate-800 rounded-2xl p-1 gap-1">
+            <button id="modalQty1Btn" onclick="window.setModalCaseQty(1)" class="px-4 py-2 rounded-xl text-xs font-black">x1 <span id="modalQty1Price" class="block text-[10px] text-amber-300">0 G</span></button>
+            <button id="modalQty3Btn" onclick="window.setModalCaseQty(3)" class="px-4 py-2 rounded-xl text-xs font-black">x3 <span id="modalQty3Price" class="block text-[10px] text-amber-300">0 G</span></button>
+            <button id="modalQty5Btn" onclick="window.setModalCaseQty(5)" class="px-4 py-2 rounded-xl text-xs font-black">x5 <span id="modalQty5Price" class="block text-[10px] text-amber-300">0 G</span></button>
+          </div>
+          <button id="caseSpinBtn" onclick="window.spinCurrentCase()" class="flex-1 py-3.5 px-5 rounded-2xl bg-blue-500 text-white font-display font-bold text-sm"><span id="caseSpinBtnText">Открыть за 0 G</span></button>
+          <button id="caseFastBtn" onclick="window.toggleFastCase()" class="px-4 py-3 rounded-2xl bg-[#0e1526] border border-slate-700 text-xs font-bold">⚡ Быстро</button>
+        </div>
+        <div id="caseDropsWrap" class="hidden space-y-2">
+          <div class="text-[11px] font-black uppercase text-emerald-300">Ваш выигрыш</div>
+          <div id="caseDropsResult" class="grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+        </div>
+        <div class="space-y-2">
+          <div class="flex justify-between text-xs font-black text-slate-300"><span>Что может выпасть</span><span id="caseContentsCount" class="text-slate-500">0</span></div>
+          <div id="caseContentsGrid" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TopUp Modal -->
+  <div id="topUpModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
+    <div class="tactical-card w-full max-w-md p-4 sm:p-5 space-y-3.5">
+      <div class="flex justify-between items-center"><h3 class="font-display text-lg font-bold uppercase">Пополнение и промокоды</h3><button onclick="window.closeTopUpModal()" class="w-8 h-8 rounded-xl bg-slate-800 font-black">✕</button></div>
+      <div class="sub-panel p-3.5 text-xs text-slate-300">Стартовый баланс — 150 G. Выдача по почте: <code class="text-amber-300">give_gold_by_email</code>.</div>
+      <div class="flex gap-2">
+        <input id="topUpPromoInput" type="text" placeholder="Промокод..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2.5 text-xs uppercase text-white" />
+        <button onclick="window.redeemPromo('topUpPromoInput', 'topUpPromoStatus')" class="px-4 py-2.5 rounded-xl btn-gold font-black text-xs">OK</button>
+      </div>
+      <div id="topUpPromoStatus" class="text-xs font-bold"></div>
+    </div>
+  </div>
+
+  <!-- Inbox Modal -->
+  <div id="inboxModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
+    <div class="tactical-card w-full max-w-md p-4 sm:p-5 space-y-3 max-h-[85vh] flex flex-col">
+      <div class="flex justify-between items-center"><h3 class="font-display text-base font-bold uppercase">Почта от STANDOFF YOU Bot</h3><button onclick="window.closeInboxModal()" class="w-8 h-8 rounded-xl bg-slate-800 font-black">✕</button></div>
+      <div id="inboxList" class="space-y-2 overflow-y-auto no-scrollbar flex-1"></div>
+    </div>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3">
+    <div class="tactical-card w-full max-w-md p-4 sm:p-5 space-y-3.5 max-h-[90vh] overflow-y-auto no-scrollbar">
+      <div class="flex justify-between items-center">
+        <div><h3 class="font-display text-lg font-bold uppercase">Аккаунт</h3><p id="cloudStatusSubtitle" class="text-[11px] text-slate-400">Supabase: проверка...</p></div>
+        <button onclick="window.closeAuthModal()" class="w-8 h-8 rounded-xl bg-slate-800 font-black">✕</button>
+      </div>
+      <div id="authLoggedInView" class="hidden space-y-3">
+        <div class="sub-panel p-3.5 flex items-center gap-3">
+          <div id="profileAvatar" class="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 font-display font-bold text-xl flex items-center justify-center">P</div>
+          <div class="min-w-0">
+            <div id="profileName" class="text-sm font-black truncate">Игрок</div>
+            <div id="profileEmail" class="text-xs text-slate-400 truncate"></div>
+            <div id="profileCloudTag" class="text-[10px] text-emerald-400 font-bold">● Supabase</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="sub-panel p-2.5"><div class="text-[9px] text-slate-400 uppercase">Баланс</div><div id="profileBalance" class="font-display text-sm font-bold text-amber-300">0 G</div></div>
+          <div class="sub-panel p-2.5"><div class="text-[9px] text-slate-400 uppercase">Скинов</div><div id="profileSkinsCount" class="font-display text-sm font-bold text-emerald-400">0</div></div>
+          <div class="sub-panel p-2.5"><div class="text-[9px] text-slate-400 uppercase">Побед</div><div id="profileWinsCount" class="font-display text-sm font-bold text-sky-300">0</div></div>
+        </div>
+        <button onclick="window.syncCloudGold(true)" class="w-full py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-black text-xs">🔄 Обновить баланс с сервера</button>
+        <button id="profileAbuseBtn" onclick="window.closeAuthModal(); window.openAbuseModal();" class="hidden w-full py-2.5 rounded-xl bg-rose-600/20 border border-rose-500/50 text-rose-200 font-black text-xs">🛡 Панель «Абьюз»</button>
+        <button onclick="window.logoutAccount()" class="w-full py-2.5 rounded-xl bg-rose-950/60 border border-rose-700/50 text-rose-200 font-black text-xs">Выйти</button>
+      </div>
+      <div id="authFormsView" class="space-y-3">
+        <div class="grid grid-cols-2 gap-1 bg-[#070a12] p-1 rounded-xl border border-slate-800">
+          <button id="authTabLogin" onclick="window.setAuthMode('login')" class="py-1.5 rounded-lg text-xs font-black">Вход</button>
+          <button id="authTabRegister" onclick="window.setAuthMode('register')" class="py-1.5 rounded-lg text-xs font-black">Регистрация</button>
+        </div>
+        <form onsubmit="window.submitAuthForm(event)" class="space-y-2.5">
+          <div id="authNickWrap" class="hidden"><input id="authNickInput" type="text" placeholder="Никнейм" class="w-full bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" /></div>
+          <input id="authEmailInput" type="email" required placeholder="email@example.com" class="w-full bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          <input id="authPasswordInput" type="password" required placeholder="Пароль (мин. 6 символов)" class="w-full bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          <div id="authErrorText" class="text-xs font-bold text-rose-400"></div>
+          <button id="authSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl btn-gold font-display font-bold text-xs uppercase">Войти</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Abuse Modal -->
+  <div id="abuseModal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3">
+    <div class="tactical-card w-full max-w-lg p-4 sm:p-5 space-y-3 max-h-[90vh] overflow-y-auto no-scrollbar border-rose-500/45">
+      <div class="flex justify-between items-center"><h3 class="font-display text-base font-bold uppercase text-rose-300">🛡 Админ-панель «Абьюз»</h3><button onclick="window.closeAbuseModal()" class="w-8 h-8 rounded-xl bg-slate-800 font-black">✕</button></div>
+      <div class="sub-panel p-3 flex gap-2">
+        <input id="abuseGlobalInput" type="text" placeholder="Глобальное сообщение..." class="flex-1 bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+        <button onclick="window.sendGlobalMessage()" class="px-3 py-2 rounded-xl btn-gold font-black text-xs">Отправить</button>
+      </div>
+      <div class="sub-panel p-3 flex gap-2">
+        <input id="abuseGiveGoldInput" type="number" min="1" value="500" class="flex-1 bg-[#070a12] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+        <button onclick="window.giveGoldToAll()" class="px-3 py-2 rounded-xl btn-emerald font-black text-xs">Выдать</button>
+      </div>
+      <div class="sub-panel p-3 space-y-2">
+        <div class="grid grid-cols-3 gap-2">
+          <input id="abusePromoCode" type="text" placeholder="КОД" class="bg-[#070a12] border border-slate-700 rounded-xl px-2 py-2 text-xs uppercase text-white" />
+          <input id="abusePromoReward" type="number" min="1" placeholder="Голда" class="bg-[#070a12] border border-slate-700 rounded-xl px-2 py-2 text-xs text-white" />
+          <input id="abusePromoUses" type="number" min="1" placeholder="Лимит" class="bg-[#070a12] border border-slate-700 rounded-xl px-2 py-2 text-xs text-white" />
+        </div>
+        <button onclick="window.createCustomPromo()" class="w-full py-2 rounded-xl bg-sky-500 text-slate-950 font-black text-xs">Создать промокод</button>
+        <div id="abusePromoList" class="text-[10px] space-y-1"></div>
+      </div>
+      <div class="sub-panel p-3 grid grid-cols-2 gap-2">
+        <button onclick="window.zeroManualTargetsGold()" class="py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 font-black text-[11px]">Обнулить указанным</button>
+        <button onclick="window.zeroAllPlayersGold()" class="py-2 rounded-xl bg-rose-600 text-white font-black text-[11px]">Обнулить ВСЕМ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Supabase Cloud Bridge -->
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+    const SUPABASE_URL = 'https://bfcsbzqnsxihvyftbjuu.supabase.co';
+    // 🔑 SUPABASE_ANON_KEY (publishable key из Supabase -> Settings -> API Keys)
+    const SUPABASE_ANON_KEY = 'ВСТАВЬ_ANON_ИЛИ_PUBLISHABLE_КЛЮЧ_ИЗ_API_KEYS';
+
+    const configured = SUPABASE_ANON_KEY && !SUPABASE_ANON_KEY.includes('ВСТАВЬ_');
+    const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+    window.StandoffCloud = {
+      configured,
+      async getSessionUser() {
+        if (!supabase) return null;
+        const { data } = await supabase.auth.getUser();
+        return data?.user || null;
+      },
+      async signIn(email, password) {
+        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        return data.user;
+      },
+      async signUp(email, password, displayName) {
+        const { data, error } = await supabase.auth.signUp({
+          email, password,
+          options: { data: { display_name: displayName }, emailRedirectTo: 'https://standoffyou.vercel.app' }
+        });
+        if (error) throw error;
+        return data.user;
+      },
+      async signOut() { if (supabase) await supabase.auth.signOut(); },
+      async fetchProfile(userId) {
+        const { data, error } = await supabase.from('profiles').select('gold, email').eq('id', userId).single();
+        if (error) throw error;
+        return data;
+      },
+      initRealtime() {
+        if (!supabase) return null;
+        if (window.__scRealtimeChannel) { this.channel = window.__scRealtimeChannel; return this.channel; }
+        const clientId = sessionStorage.getItem('sc_client_id') || ('u_' + Math.random().toString(36).slice(2, 10));
+        sessionStorage.setItem('sc_client_id', clientId);
+        const channel = supabase.channel('standoff_global_room', { config: { presence: { key: clientId } } });
+        window.__scRealtimeChannel = channel;
+        channel
+          .on('presence', { event: 'sync' }, () => {
+            const el = document.getElementById('onlineCounterText');
+            if (el) el.textContent = String(Math.max(1, Object.keys(channel.presenceState()).length));
+          })
+          .on('broadcast', { event: 'ABUSE_ACTION' }, ({ payload }) => {
+            if (typeof window.handleGlobalAbuseAction === 'function') window.handleGlobalAbuseAction(payload);
+          })
+          .subscribe(async status => { if (status === 'SUBSCRIBED') await channel.track({ online_at: new Date().toISOString() }); });
+        this.channel = channel;
+        return channel;
+      },
+      async sendAbuseAction(payload) {
+        if (!supabase || !this.channel) return false;
+        await this.channel.send({ type: 'broadcast', event: 'ABUSE_ACTION', payload });
+        return true;
+      }
+    };
+
+    window.dispatchEvent(new CustomEvent('standoff:cloud-ready', { detail: { configured } }));
+    if (supabase) {
+      window.StandoffCloud.initRealtime();
+      supabase.auth.onAuthStateChange(async (_e, session) => {
+        if (session?.user && typeof window.onSupabaseSession === 'function') await window.onSupabaseSession(session.user);
+      });
+    }
+  </script>
+
+  <!-- Main Game Engine -->
+  <script>
+    const ADMIN_EMAIL = 'gelikdani15@gmail.com';
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('sc_global_channel') : null;
+    const ACCOUNTS_KEY = 'sc_accounts_v3', ACTIVE_EMAIL_KEY = 'sc_active_email_v3', GUEST_STATE_KEY = 'sc_guest_state_v3';
+    const CUSTOM_PROMOS_KEY = 'sc_custom_promos_v3', GLOBAL_MSG_KEY = 'sc_global_msg_v3', SOUND_ENABLED_KEY = 'sc_sound_enabled_v1';
+    const DESKTOP_MODE_KEY = 'sc_desktop_mode_v1';
+    const DEFAULT_CHANCE_PRESETS = [15, 25, 50, 75];
+
+    const SoundFX = (function () {
+      let ctx = null, enabled = true;
+      try { if (localStorage.getItem(SOUND_ENABLED_KEY) === '0') enabled = false; } catch (e) {}
+      function ensureCtx() {
+        if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; ctx = new AC(); }
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        return ctx;
+      }
+      function playTone(freq, endFreq, dur, type = 'sine', gainVal = 0.07, delay = 0) {
+        if (!enabled) return;
+        const ac = ensureCtx(); if (!ac) return;
+        const now = ac.currentTime + delay, osc = ac.createOscillator(), g = ac.createGain();
+        osc.type = type; osc.frequency.setValueAtTime(Math.max(20, freq), now);
+        if (endFreq && endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+        g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(gainVal, now + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(g); g.connect(ac.destination); osc.start(now); osc.stop(now + dur + 0.02);
+      }
+      return {
+        unlock() { ensureCtx(); },
+        isEnabled() { return enabled; },
+        toggle() {
+          enabled = !enabled;
+          try { localStorage.setItem(SOUND_ENABLED_KEY, enabled ? '1' : '0'); } catch (e) {}
+          const el = document.getElementById('soundToggleIcon'); if (el) el.textContent = enabled ? '🔊' : '🔇';
+          if (enabled) this.click();
+        },
+        click() { playTone(760, 420, 0.04, 'triangle', 0.045); },
+        error() { playTone(170, 110, 0.14, 'sawtooth', 0.06); },
+        coin() { playTone(987, 1318, 0.08, 'sine', 0.07, 0); playTone(1318, 1975, 0.14, 'sine', 0.06, 0.06); },
+        win() { [523, 659, 784, 1046].forEach((n, i) => playTone(n, n * 1.01, 0.28, 'triangle', 0.07, i * 0.06)); },
+        lose() { playTone(310, 120, 0.28, 'sawtooth', 0.06); }
+      };
+    })();
+    window.toggleSound = () => SoundFX.toggle();
+
+    const RARITIES = {
+      common: { label: 'Common', color: '#94a3b8', cls: 'rarity-common' },
+      uncommon: { label: 'Uncommon', color: '#38bdf8', cls: 'rarity-uncommon' },
+      rare: { label: 'Rare', color: '#3b82f6', cls: 'rarity-rare' },
+      epic: { label: 'Epic', color: '#a855f7', cls: 'rarity-epic' },
+      legendary: { label: 'Legendary', color: '#ec4899', cls: 'rarity-legendary' },
+      arcane: { label: 'Arcane', color: '#ef4444', cls: 'rarity-arcane' },
+      nameless: { label: 'Nameless', color: '#fbbf24', cls: 'rarity-nameless' }
+    };
+
+    const CATALOG_SKINS = [
+      { id: 'sm1014_path', name: 'SM1014 "Pathfinder"', type: 'shotgun', rarity: 'common', price: 1 },
+      { id: 'g22_pixel', name: 'G22 "Pixel"', type: 'pistol', rarity: 'common', price: 2 },
+      { id: 'usp_carbon', name: 'USP "Carbon"', type: 'pistol', rarity: 'common', price: 3 },
+      { id: 'g22_relic', name: 'G22 "Relic"', type: 'pistol', rarity: 'common', price: 4 },
+      { id: 'p350_steel', name: 'P350 "Steel"', type: 'pistol', rarity: 'common', price: 6 },
+      { id: 'p350_forest', name: 'P350 "Forest"', type: 'pistol', rarity: 'common', price: 8 },
+      { id: 'sm1014_wave', name: 'SM1014 "Wave"', type: 'shotgun', rarity: 'common', price: 13 },
+      { id: 'usp_genesis', name: 'USP "Genesis"', type: 'pistol', rarity: 'common', price: 18 },
+      { id: 'p350_raider', name: 'P350 "Raider"', type: 'pistol', rarity: 'common', price: 45 },
+      { id: 'akr_sport', name: 'AKR "Sport"', type: 'rifle', rarity: 'uncommon', price: 120 },
+      { id: 'm4_samurai', name: 'M4 "Samurai"', type: 'rifle', rarity: 'rare', price: 340 },
+      { id: 'awm_treasure', name: 'AWM "Treasure Hunter"', type: 'sniper', rarity: 'epic', price: 950 },
+      { id: 'deagle_blaze', name: 'Desert Eagle "Blaze"', type: 'pistol', rarity: 'legendary', price: 2400 },
+      { id: 'm9_dragon', name: 'M9 Bayonet "Dragon Glass"', type: 'knife', rarity: 'arcane', price: 12500 },
+      { id: 'butterfly_legacy', name: 'Butterfly "Legacy"', type: 'knife', rarity: 'arcane', price: 24000 },
+      { id: 'karambit_gold', name: 'Karambit "Gold"', type: 'knife', rarity: 'nameless', price: 2999999 }
+    ];
+
+    const CASES_DATA = [
+      { id: 'fable', name: 'Fable Case', price: 150, accent: '#f5b041', desc: 'Классический кейс Fable', pool: ['sm1014_path', 'g22_pixel', 'usp_genesis', 'akr_sport', 'm4_samurai', 'awm_treasure', 'm9_dragon'] },
+      { id: 'origin', name: 'Origin Case', price: 300, accent: '#38bdf8', desc: 'Тактический набор', pool: ['p350_raider', 'akr_sport', 'm4_samurai', 'deagle_blaze', 'butterfly_legacy'] },
+      { id: 'knife_only', name: 'Knife Only', price: 4500, accent: '#fbbf24', desc: 'Только ножи', pool: ['m9_dragon', 'butterfly_legacy', 'karambit_gold'] },
+      { id: 'nameless', name: 'Nameless Box', price: 500, accent: '#eab308', desc: 'Высокий риск', pool: ['sm1014_path', 'usp_genesis', 'p350_raider', 'karambit_gold'] }
+    ];
+
+    const QUESTS_DATA = [
+      { id: 'mines_2', title: 'Сапёр', desc: 'Сыграйте в Мины 2 раза', metric: 'minesPlayed', target: 2, rewardSkinId: 'akr_sport' },
+      { id: 'upgrade_3', title: 'Кузнец риска', desc: 'Сделайте 3 апгрейда', metric: 'upgradesDone', target: 3, rewardSkinId: 'm4_samurai' },
+      { id: 'cases_1', title: 'Коллекционер', desc: 'Откройте 1 кейс', metric: 'casesOpened', target: 1, rewardSkinId: 'usp_genesis' },
+      { id: 'rocket_2', title: 'Пилот', desc: 'Сыграйте 2 раунда в Ракете', metric: 'rocketPlayed', target: 2, rewardSkinId: 'p350_raider' }
+    ];
+
+    let state = {
+      user: null, balance: 150, inventory: [{ uid: 'starter_1', skinId: 'sm1014_path' }],
+      selectedSourceUid: 'starter_1', selectedTargetId: 'g22_pixel', chance: 48,
+      chancePresets: DEFAULT_CHANCE_PRESETS.slice(), wheelPos: 'top', caseQty: 1,
+      inbox: [{ title: 'Добро пожаловать в STANDOFF YOU!', body: 'Стартовый баланс 150 G начислен.', date: new Date().toLocaleDateString('ru-RU'), read: false }],
+      stats: { minesPlayed: 0, upgradesDone: 0, casesOpened: 0, rocketPlayed: 0, winsCount: 0, contractsSigned: 0 },
+      claimedQuests: [], redeemedPromos: [], rocketHistory: [1.42, 2.18, 1.15]
+    };
+
+    let activeFilterRarity = 'all', isSpinningUpgrade = false, currentCaseId = 'fable', fastCaseOpen = false, authMode = 'login';
+    let contractUids = [], rocketTimer = null, rocketRunning = false, rocketMult = 1, rocketCrashAt = 1, rocketBet = 0;
+    let minesGame = { active: false, bet: 0, minesCount: 3, mineIndices: new Set(), revealed: new Set(), currentMult: 1 };
+    const seenAbuseEventIds = new Set();
+    let lastGiveGoldClickAt = 0;
+
+    const fmtPrice = n => `${Math.max(0, Math.floor(Number(n) || 0)).toLocaleString('ru-RU')} G`;
+    const getSkinById = id => CATALOG_SKINS.find(s => s.id === id) || CATALOG_SKINS[0];
+    const isAdminUser = () => !!(state.user && String(state.user.email || '').trim().toLowerCase() === ADMIN_EMAIL);
+    const getLocalAccounts = () => { try { return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '{}'); } catch (e) { return {}; } };
+    const setLocalAccounts = a => { try { localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(a)); } catch (e) {} };
+
+    function markAbuseEventSeen(id) {
+      if (!id) return false;
+      if (seenAbuseEventIds.has(id)) return true;
+      seenAbuseEventIds.add(id);
+      if (seenAbuseEventIds.size > 500) seenAbuseEventIds.delete(seenAbuseEventIds.values().next().value);
+      return false;
+    }
+
+    function renderSkinSvg(skin, cls = 'w-14 h-9') {
+      const c = (RARITIES[skin?.rarity] || RARITIES.common).color;
+      if (skin?.type === 'knife') return `<svg class="${cls} mx-auto" viewBox="0 0 120 60" fill="none"><path d="M12 44 L36 32 L46 40 L24 52 Z" fill="#1e293b" stroke="${c}" stroke-width="1.8"/><path d="M40 34 L106 11 C96 27 72 37 46 42 Z" fill="${c}" fill-opacity="0.45" stroke="${c}" stroke-width="1.8"/></svg>`;
+      if (skin?.type === 'sniper') return `<svg class="${cls} mx-auto" viewBox="0 0 120 60" fill="none"><path d="M8 28 H114 V33 H82 L73 46 H58 L54 34 H8 Z" fill="#1e293b" stroke="${c}" stroke-width="1.8"/><rect x="44" y="16" width="38" height="7" rx="2" fill="#0f172a" stroke="${c}" stroke-width="1.6"/></svg>`;
+      if (skin?.type === 'pistol') return `<svg class="${cls} mx-auto" viewBox="0 0 120 60" fill="none"><path d="M24 20 H94 V30 H58 L50 49 H34 L40 30 H24 Z" fill="#1e293b" stroke="${c}" stroke-width="1.8"/></svg>`;
+      return `<svg class="${cls} mx-auto" viewBox="0 0 120 60" fill="none"><path d="M12 25 H108 V32 H76 L67 47 H53 L50 34 H36 L26 42 H12 Z" fill="#1e293b" stroke="${c}" stroke-width="1.8"/></svg>`;
+    }
+    function renderCaseSvg(cObj, cls = 'w-16 h-14') {
+      const col = cObj?.accent || '#f5b041';
+      return `<svg class="${cls} mx-auto" viewBox="0 0 120 96" fill="none"><rect x="14" y="26" width="92" height="56" rx="12" fill="#111829" stroke="${col}" stroke-width="2.5"/><path d="M14 44 H106" stroke="${col}" stroke-width="2.2"/><path d="M40 26 V18 C40 13 44 10 49 10 H71 C76 10 80 13 80 18 V26" stroke="${col}" stroke-width="2.2"/><circle cx="60" cy="44" r="4" fill="${col}"/></svg>`;
+    }
+
+    function showToast(msg, type = 'info') {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 z-[100] px-4 py-2.5 rounded-2xl text-xs font-black border max-w-[92vw] text-center ' +
+        (type === 'win' ? 'bg-emerald-950 border-emerald-400 text-emerald-200' : type === 'err' ? 'bg-rose-950 border-rose-500 text-rose-200' : 'bg-[#131a29] border-amber-400/60 text-amber-200');
+      el.classList.remove('hidden');
+      clearTimeout(showToast._t); showToast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function pushLiveDrop(player, skin) {
+      const t = document.getElementById('liveTicker'); if (!t || !skin) return;
+      const chip = document.createElement('span');
+      chip.className = 'px-2.5 py-0.5 rounded-lg bg-[#0d1424] border border-slate-800 text-slate-300 flex items-center gap-1.5 shrink-0';
+      chip.innerHTML = `<span class="w-1.5 h-1.5 rounded-full" style="background:${RARITIES[skin.rarity].color}"></span><span>${player}</span><strong class="text-white">${skin.name}</strong>`;
+      t.prepend(chip); while (t.children.length > 8) t.removeChild(t.lastChild);
+    }
+
+    window.applyDesktopMode = e => {
+      const m = document.querySelector('meta[name="viewport"]');
+      if (m) m.setAttribute('content', e ? 'width=1200' : 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
+      const b = document.getElementById('desktopModeBtn'); if (b) b.textContent = e ? '📱 Моб' : '🖥️ ПК';
+    };
+    window.toggleDesktopMode = () => { SoundFX.click(); const n = localStorage.getItem(DESKTOP_MODE_KEY) !== '1'; localStorage.setItem(DESKTOP_MODE_KEY, n ? '1' : '0'); window.applyDesktopMode(n); };
+
+    function saveState() {
+      const snap = { balance: state.balance, inventory: state.inventory, selectedSourceUid: state.selectedSourceUid, selectedTargetId: state.selectedTargetId, chance: state.chance, wheelPos: state.wheelPos, caseQty: state.caseQty, inbox: state.inbox, stats: state.stats, claimedQuests: state.claimedQuests, redeemedPromos: state.redeemedPromos, rocketHistory: state.rocketHistory };
+      if (state.user?.email) { const accs = getLocalAccounts(); accs[state.user.email] = { ...(accs[state.user.email] || { password: '', displayName: state.user.displayName }), data: snap }; setLocalAccounts(accs); }
+      else localStorage.setItem(GUEST_STATE_KEY, JSON.stringify(snap));
+    }
+    function loadState() {
+      try {
+        const active = localStorage.getItem(ACTIVE_EMAIL_KEY), accs = getLocalAccounts();
+        if (active && accs[active]) { state.user = { email: active, displayName: accs[active].displayName || active.split('@')[0] }; Object.assign(state, accs[active].data || {}); return; }
+        const g = JSON.parse(localStorage.getItem(GUEST_STATE_KEY) || 'null'); if (g) Object.assign(state, g);
+      } catch (e) {}
+    }
+
+    window.syncCloudGold = async function (notify = false) {
+      const cloud = window.StandoffCloud;
+      const dot = document.getElementById('cloudDot'), sub = document.getElementById('cloudStatusSubtitle'), tag = document.getElementById('profileCloudTag');
+      if (!cloud?.configured) { if (sub) sub.textContent = 'Добавьте anon key в SUPABASE_ANON_KEY'; return; }
+      try {
+        const user = await cloud.getSessionUser();
+        if (!user) { if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-400'; if (sub) sub.textContent = 'Войдите для серверного баланса'; return; }
+        const profile = await cloud.fetchProfile(user.id);
+        state.user = { id: user.id, email: (user.email || profile.email || '').toLowerCase(), displayName: user.user_metadata?.display_name || (user.email || '').split('@')[0] };
+        localStorage.setItem(ACTIVE_EMAIL_KEY, state.user.email);
+        const cloudGold = Math.max(0, Math.floor(Number(profile.gold) || 0));
+        if (cloudGold > 0 || state.balance === 0) state.balance = cloudGold;
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        if (sub) sub.textContent = 'Подключено к Supabase';
+        if (tag) tag.textContent = '● Баланс синхронизирован с Supabase';
+        saveState(); renderHeader(); renderAuthModal(); renderInventory();
+        if (notify) showToast(`Баланс обновлён: ${fmtPrice(state.balance)}`, 'win');
+      } catch (e) { if (notify) showToast(e.message || 'Ошибка синхронизации', 'err'); }
+    };
+    window.onSupabaseSession = async () => { await window.syncCloudGold(false); };
+    window.addEventListener('standoff:cloud-ready', () => window.syncCloudGold(false));
+
+    function renderHeader() {
+      document.getElementById('headerBalance').textContent = fmtPrice(state.balance);
+      const unread = state.inbox.filter(m => !m.read).length;
+      const b = document.getElementById('inboxBadge'); b.textContent = unread; b.classList.toggle('hidden', unread <= 0);
+      document.getElementById('headerAbuseBtn').classList.toggle('hidden', !isAdminUser());
+      document.getElementById('profileAbuseBtn').classList.toggle('hidden', !isAdminUser());
+      document.getElementById('headerUserLabel').textContent = state.user ? (state.user.displayName || state.user.email) : 'Войти';
+      const rq = QUESTS_DATA.filter(q => !state.claimedQuests.includes(q.id) && (state.stats[q.metric] || 0) >= q.target).length;
+      const qb = document.getElementById('questsReadyBadge'); if (qb) { qb.textContent = rq; qb.classList.toggle('hidden', rq <= 0); }
+      document.getElementById('soundToggleIcon').textContent = SoundFX.isEnabled() ? '🔊' : '🔇';
+    }
+
+    window.switchTab = function (tab) {
+      ['upgrader', 'cases', 'contracts', 'mines', 'rocket', 'quests', 'leaderboard', 'inventory'].forEach(t => document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab));
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.className = 'tab-btn px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 ' + (btn.dataset.tab === tab ? 'btn-gold' : 'bg-[#0e1524] text-slate-300 border border-slate-800');
+      });
+      if (tab === 'inventory') { renderInventory(); renderFullCatalog(); }
+      if (tab === 'quests') renderQuests();
+      if (tab === 'contracts') renderContracts();
+      if (tab === 'leaderboard') renderLeaderboard();
+      if (tab === 'rocket') { resizeRocketCanvas(); renderRocketHistory(); }
+    };
+
+    function buildWheelTicks() {
+      let out = '';
+      for (let i = 0; i < 72; i++) {
+        const rad = (i * 5 - 90) * Math.PI / 180, r1 = i % 18 === 0 ? 116 : 121;
+        out += `<line x1="${(140 + r1 * Math.cos(rad)).toFixed(2)}" y1="${(140 + r1 * Math.sin(rad)).toFixed(2)}" x2="${(140 + 126 * Math.cos(rad)).toFixed(2)}" y2="${(140 + 126 * Math.sin(rad)).toFixed(2)}" stroke="${i % 18 === 0 ? '#f5b041' : '#334155'}" stroke-width="${i % 18 === 0 ? 2.4 : 1.2}"/>`;
+      }
+      document.getElementById('wheelTicksGroup').innerHTML = out;
+    }
+    const polar = (cx, cy, r, a) => { const rad = (a - 90) * Math.PI / 180; return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) }; };
+    function describeArc(cx, cy, r, s, e) {
+      const st = polar(cx, cy, r, e), en = polar(cx, cy, r, s), span = ((e - s) % 360 + 360) % 360;
+      return `M ${st.x.toFixed(4)} ${st.y.toFixed(4)} A ${r} ${r} 0 ${span > 180 ? 1 : 0} 0 ${en.x.toFixed(4)} ${en.y.toFixed(4)}`;
+    }
+    function getGreenArcRange() {
+      const pct = Math.max(0.01, Math.min(80, Number(state.chance) || 0.01)), spanDeg = (pct / 100) * 360, centerDeg = state.wheelPos === 'bottom' ? 180 : 0;
+      return { startDeg: (centerDeg - spanDeg / 2 + 360) % 360, endDeg: (centerDeg + spanDeg / 2 + 360) % 360, spanDeg, pct, centerDeg };
+    }
+    function calcFairUpgradeChance(s, t) { return t <= s ? 80 : Math.max(0.01, Math.min(80, Number(((s / t) * 96).toFixed(2)))); }
+    function selectTargetByChance(pct) {
+      const src = getSkinById((state.inventory.find(i => i.uid === state.selectedSourceUid) || state.inventory[0])?.skinId);
+      const targetPrice = (src.price * 96) / Math.max(0.01, pct);
+      let best = CATALOG_SKINS[CATALOG_SKINS.length - 1], diff = Infinity;
+      CATALOG_SKINS.filter(s => s.price > src.price).forEach(s => { const d = Math.abs(s.price - targetPrice); if (d < diff) { diff = d; best = s; } });
+      state.selectedTargetId = best.id; state.chance = calcFairUpgradeChance(src.price, best.price);
+    }
+    function renderWheelArc() {
+      const { startDeg, endDeg, spanDeg, pct } = getGreenArcRange();
+      document.getElementById('wheelWinArc').setAttribute('d', describeArc(140, 140, 108, startDeg, endDeg));
+      const src = getSkinById((state.inventory.find(i => i.uid === state.selectedSourceUid) || state.inventory[0])?.skinId), tgt = getSkinById(state.selectedTargetId);
+      document.getElementById('wheelChanceLabel').textContent = `${pct.toFixed(2)}%`;
+      document.getElementById('upgraderChanceText').textContent = `${pct.toFixed(2)}%`;
+      document.getElementById('wheelMultLabel').textContent = `x${(tgt.price / Math.max(1, src.price)).toFixed(2)} • ${spanDeg.toFixed(1)}°`;
+      document.getElementById('wheelOddsLabel').textContent = `1 из ${Math.max(1, Math.round(100 / pct)).toLocaleString('ru-RU')}`;
+    }
+    window.setWheelPos = p => { if (!isSpinningUpgrade) { state.wheelPos = p; renderWheelArc(); saveState(); } };
+    window.onChanceSlider = v => { if (!isSpinningUpgrade) { selectTargetByChance(Number(v)); renderArena(); saveState(); } };
+    window.setChancePreset = v => { if (!isSpinningUpgrade) { selectTargetByChance(v); renderArena(); saveState(); } };
+    window.toggleChanceSettings = () => { const p = document.getElementById('chanceSettingsPanel'); p.classList.toggle('hidden'); state.chancePresets.forEach((v, i) => document.getElementById(`presetInput${i}`).value = v); };
+    window.saveChancePresets = () => { state.chancePresets = [0, 1, 2, 3].map(i => Math.max(5, Math.min(80, Number(document.getElementById(`presetInput${i}`).value) || DEFAULT_CHANCE_PRESETS[i]))); renderChancePresets(); document.getElementById('chanceSettingsPanel').classList.add('hidden'); };
+    function renderChancePresets() { document.getElementById('chancePresetsRow').innerHTML = state.chancePresets.map(v => `<button type="button" onclick="window.setChancePreset(${v})" class="flex-1 px-2 py-1.5 rounded-xl text-[11px] font-black border bg-[#0c1220] border-slate-700">${v}%</button>`).join(''); }
+    function renderRarityChips() {
+      const items = [['all', 'Все', '#f5b041'], ...Object.entries(RARITIES).map(([k, v]) => [k, v.label, v.color])];
+      document.getElementById('rarityChips').innerHTML = items.map(([k, l, c]) => `<button onclick="window.setRarityFilter('${k}')" class="px-2.5 py-1 rounded-lg text-[10px] font-extrabold border shrink-0" style="${activeFilterRarity === k ? `border-color:${c};color:${c}` : 'border-color:#1e293b;color:#94a3b8'}">${l}</button>`).join('');
+    }
+    window.setRarityFilter = r => { activeFilterRarity = r; renderRarityChips(); renderArena(); };
+    window.selectUpgradeSource = uid => { if (!isSpinningUpgrade) { state.selectedSourceUid = uid; renderArena(); saveState(); } };
+    window.selectUpgradeTarget = id => { if (!isSpinningUpgrade) { state.selectedTargetId = id; renderArena(); saveState(); } };
+    window.startUpgrade = function () {
+      if (isSpinningUpgrade) return;
+      const idx = state.inventory.findIndex(i => i.uid === state.selectedSourceUid);
+      if (idx === -1) { SoundFX.error(); return showToast('Выберите скин', 'err'); }
+      isSpinningUpgrade = true;
+      const { startDeg, spanDeg, pct, centerDeg } = getGreenArcRange();
+      const win = (Math.random() * 100) < pct;
+      const targetAngle = win ? (startDeg + Math.random() * Math.max(0.05, spanDeg)) % 360 : (centerDeg + spanDeg / 2 + 10 + Math.random() * 320) % 360;
+      const wrap = document.getElementById('upgraderNeedleWrap'), finalDeg = 7 * 360 + targetAngle;
+      wrap.style.transition = 'transform 3.5s cubic-bezier(0.09, 0.88, 0.13, 1)'; wrap.style.transform = `rotate(${finalDeg}deg)`;
+      setTimeout(() => {
+        state.stats.upgradesDone += 1;
+        if (win) { const tgt = getSkinById(state.selectedTargetId), nu = `u_${Date.now()}`; state.inventory.splice(idx, 1, { uid: nu, skinId: tgt.id }); state.selectedSourceUid = nu; state.stats.winsCount += 1; SoundFX.win(); pushLiveDrop(state.user?.displayName || 'Вы', tgt); showToast(`Победа! ${tgt.name}`, 'win'); }
+        else { state.inventory.splice(idx, 1); state.selectedSourceUid = state.inventory[0]?.uid || null; SoundFX.lose(); showToast('Проигрыш', 'info'); }
+        document.getElementById('upgraderAngleReadout').textContent = `${targetAngle.toFixed(1)}°`;
+        wrap.style.transition = 'none'; wrap.style.transform = `rotate(${targetAngle}deg)`;
+        isSpinningUpgrade = false; saveState(); renderHeader(); renderArena();
+      }, 3560);
+    };
+    function renderArena() {
+      const srcItem = state.inventory.find(i => i.uid === state.selectedSourceUid) || state.inventory[0];
+      const src = getSkinById(srcItem?.skinId), tgt = getSkinById(state.selectedTargetId);
+      state.chance = calcFairUpgradeChance(src.price, tgt.price);
+      document.getElementById('upgraderChanceSlider').value = state.chance;
+      document.getElementById('posTopBtn').className = 'px-3 py-1 rounded-lg text-[11px] font-extrabold border ' + (state.wheelPos === 'top' ? 'bg-amber-400/20 border-amber-400 text-amber-300' : 'border-transparent text-slate-400');
+      document.getElementById('posBottomBtn').className = 'px-3 py-1 rounded-lg text-[11px] font-extrabold border ' + (state.wheelPos === 'bottom' ? 'bg-amber-400/20 border-amber-400 text-amber-300' : 'border-transparent text-slate-400');
+      document.getElementById('upgraderSourceCard').innerHTML = `${renderSkinSvg(src)}<div class="text-xs font-black truncate max-w-full">${src.name}</div><div class="font-display text-xs text-amber-300">${fmtPrice(src.price)}</div>`;
+      document.getElementById('upgraderTargetCard').innerHTML = `${renderSkinSvg(tgt)}<div class="text-xs font-black truncate max-w-full">${tgt.name}</div><div class="font-display text-xs text-emerald-300">${fmtPrice(tgt.price)}</div>`;
+      document.getElementById('upgradeMySkinsGrid').innerHTML = state.inventory.map(item => { const s = getSkinById(item.skinId); return `<button onclick="SoundFX.click(); window.selectUpgradeSource('${item.uid}')" class="skin-card ${RARITIES[s.rarity].cls} rounded-2xl p-2.5 text-center ${srcItem && item.uid === srcItem.uid ? 'ring-2 ring-amber-400' : ''}">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[10px] font-black truncate mt-1">${s.name}</div><div class="font-display text-[11px] text-amber-300">${fmtPrice(s.price)}</div></button>`; }).join('');
+      const q = (document.getElementById('upgradeSearchInput')?.value || '').trim().toLowerCase(), sort = document.getElementById('upgradeSortSelect')?.value || 'price-asc';
+      const list = CATALOG_SKINS.filter(s => (activeFilterRarity === 'all' || s.rarity === activeFilterRarity) && (!q || s.name.toLowerCase().includes(q))).sort((a, b) => sort === 'price-desc' ? b.price - a.price : a.price - b.price);
+      document.getElementById('upgradeTargetsGrid').innerHTML = list.map(s => `<button onclick="SoundFX.click(); window.selectUpgradeTarget('${s.id}')" class="skin-card ${RARITIES[s.rarity].cls} rounded-2xl p-2.5 text-center ${s.id === state.selectedTargetId ? 'ring-2 ring-emerald-400' : ''}">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[10px] font-black truncate mt-1">${s.name}</div><div class="font-display text-[11px] text-amber-300">${fmtPrice(s.price)}</div></button>`).join('');
+      renderWheelArc(); renderChancePresets();
+    }
+
+    window.setCaseQty = q => { state.caseQty = q === 5 ? 5 : 1; document.getElementById('caseQty1Btn').className = 'px-3.5 py-1.5 rounded-lg text-xs font-black ' + (state.caseQty === 1 ? 'btn-gold' : 'text-slate-400'); document.getElementById('caseQty5Btn').className = 'px-3.5 py-1.5 rounded-lg text-xs font-black ' + (state.caseQty === 5 ? 'btn-gold' : 'text-slate-400'); };
+    window.renderCasesGrid = () => { document.getElementById('casesGrid').innerHTML = CASES_DATA.map(c => `<div class="case-card p-3.5 space-y-3" style="--case-accent:${c.accent};--case-glow:${c.accent}2e"><div class="flex justify-between"><span class="font-display text-sm font-bold">${c.name}</span><span class="font-display text-xs text-amber-300">${fmtPrice(c.price)}</span></div><div>${renderCaseSvg(c, 'w-20 h-16')}</div><p class="text-[11px] text-slate-400">${c.desc}</p><button onclick="SoundFX.click(); window.openCaseModal('${c.id}')" class="w-full py-2.5 rounded-xl btn-gold font-display font-bold text-xs uppercase">Открыть</button></div>`).join(''); window.setCaseQty(state.caseQty); };
+    window.setModalCaseQty = q => {
+      state.caseQty = q; const c = CASES_DATA.find(x => x.id === currentCaseId) || CASES_DATA[0];
+      [1, 3, 5].forEach(n => { document.getElementById(`modalQty${n}Btn`).className = 'px-4 py-2 rounded-xl text-xs font-black ' + (state.caseQty === n ? 'btn-gold' : 'text-slate-400'); document.getElementById(`modalQty${n}Price`).textContent = fmtPrice(c.price * n); });
+      document.getElementById('caseSpinBtnText').textContent = `Открыть за ${fmtPrice(c.price * state.caseQty)}`;
+    };
+    window.toggleFastCase = () => { SoundFX.click(); fastCaseOpen = !fastCaseOpen; document.getElementById('caseFastBtn').className = 'px-4 py-3 rounded-2xl border text-xs font-bold ' + (fastCaseOpen ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-[#0e1526] border-slate-700 text-slate-300'); };
+    window.openCaseModal = id => {
+      currentCaseId = id; const c = CASES_DATA.find(x => x.id === id) || CASES_DATA[0];
+      document.getElementById('caseModalTitle').textContent = c.name; document.getElementById('caseModalSubtitle').textContent = c.desc;
+      document.getElementById('caseHeroPreview').innerHTML = `${renderCaseSvg(c, 'w-28 h-24')}<div class="font-display text-lg font-bold text-amber-300">${c.name}</div>`;
+      document.getElementById('caseDropsWrap').classList.add('hidden');
+      const pool = c.pool.map(getSkinById).sort((a, b) => b.price - a.price);
+      document.getElementById('caseContentsCount').textContent = `${pool.length} предметов`;
+      document.getElementById('caseContentsGrid').innerHTML = pool.map(s => `<div class="skin-card ${RARITIES[s.rarity].cls} p-2.5 rounded-xl text-center">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[10px] font-black truncate mt-1">${s.name}</div><div class="text-[10px] text-amber-300">${fmtPrice(s.price)}</div></div>`).join('');
+      window.setModalCaseQty(state.caseQty === 3 ? 3 : (state.caseQty === 5 ? 5 : 1));
+      document.getElementById('caseModal').classList.remove('hidden');
+    };
+    window.closeCaseModal = () => document.getElementById('caseModal').classList.add('hidden');
+    window.spinCurrentCase = () => {
+      const c = CASES_DATA.find(x => x.id === currentCaseId) || CASES_DATA[0], qty = state.caseQty || 1, total = c.price * qty;
+      if (state.balance < total) { SoundFX.error(); return showToast('Недостаточно голды', 'err'); }
+      state.balance -= total; state.stats.casesOpened += qty;
+      const drops = [];
+      for (let i = 0; i < qty; i++) { const s = getSkinById(c.pool[Math.floor(Math.random() * c.pool.length)]); drops.push(s); state.inventory.push({ uid: `c_${Date.now()}_${i}`, skinId: s.id }); pushLiveDrop(state.user?.displayName || 'Вы', s); }
+      SoundFX.win();
+      document.getElementById('caseDropsWrap').classList.remove('hidden');
+      document.getElementById('caseDropsResult').innerHTML = drops.map(s => `<div class="skin-card ${RARITIES[s.rarity].cls} p-2 rounded-xl text-center">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[10px] font-black truncate mt-1">${s.name}</div><div class="text-[10px] text-amber-300">${fmtPrice(s.price)}</div></div>`).join('');
+      saveState(); renderHeader(); renderArena();
+    };
+
+    function renderContracts() {
+      document.getElementById('contractSlotsGrid').innerHTML = Array.from({ length: 10 }, (_, i) => {
+        const uid = contractUids[i], item = uid && state.inventory.find(x => x.uid === uid);
+        if (!item) return `<div class="contract-slot flex items-center justify-center text-[10px] text-slate-600">${i + 1}</div>`;
+        const s = getSkinById(item.skinId);
+        return `<button onclick="window.toggleContractItem('${uid}')" class="contract-slot filled p-1 text-center">${renderSkinSvg(s, 'w-10 h-6')}<div class="text-[9px] font-black truncate">${s.name}</div></button>`;
+      }).join('');
+      const total = contractUids.reduce((a, uid) => a + getSkinById(state.inventory.find(x => x.uid === uid)?.skinId).price, 0);
+      document.getElementById('contractCountText').textContent = `${contractUids.length} / 10`;
+      document.getElementById('contractTotalText').textContent = fmtPrice(total);
+      document.getElementById('contractRangeText').textContent = `${fmtPrice(total * 0.6)} — ${fmtPrice(total * 2.2)}`;
+      document.getElementById('signContractBtn').disabled = contractUids.length < 3;
+      document.getElementById('contractInventoryGrid').innerHTML = state.inventory.map(item => { const s = getSkinById(item.skinId); return `<button onclick="window.toggleContractItem('${item.uid}')" class="skin-card ${RARITIES[s.rarity].cls} p-2 rounded-xl text-center ${contractUids.includes(item.uid) ? 'ring-2 ring-amber-400' : ''}">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[9px] font-black truncate mt-1">${s.name}</div></button>`; }).join('');
+    }
+    window.toggleContractItem = uid => { const i = contractUids.indexOf(uid); if (i >= 0) contractUids.splice(i, 1); else if (contractUids.length < 10) contractUids.push(uid); renderContracts(); };
+    window.clearContract = () => { contractUids = []; renderContracts(); };
+    window.autoFillContract = () => { contractUids = state.inventory.slice(0, 5).map(i => i.uid); renderContracts(); };
+    window.signContract = () => {
+      if (contractUids.length < 3) return;
+      const total = contractUids.reduce((a, uid) => a + getSkinById(state.inventory.find(x => x.uid === uid)?.skinId).price, 0);
+      state.inventory = state.inventory.filter(i => !contractUids.includes(i.uid));
+      const targetVal = total * (0.6 + Math.random() * 1.6);
+      const reward = CATALOG_SKINS.reduce((best, s) => Math.abs(s.price - targetVal) < Math.abs(best.price - targetVal) ? s : best, CATALOG_SKINS[0]);
+      state.inventory.push({ uid: `ct_${Date.now()}`, skinId: reward.id }); state.stats.contractsSigned += 1; state.stats.winsCount += 1; contractUids = [];
+      SoundFX.win(); pushLiveDrop(state.user?.displayName || 'Вы', reward);
+      const box = document.getElementById('contractResultBox'); box.innerHTML = `Контракт подписан! Получен: <span class="text-emerald-300">${reward.name} (${fmtPrice(reward.price)})</span>`; box.classList.remove('hidden');
+      saveState(); renderHeader(); renderContracts(); renderArena();
+    };
+
+    const calcMinesMult = (m, r) => { if (!r) return 1; let p = 1; for (let i = 0; i < r; i++) p *= (25 - i) / (25 - m - i); return Math.max(1.01, Number((p * 0.96).toFixed(2))); };
+    function renderMinesBoard(reveal = false) {
+      let html = '';
+      for (let i = 0; i < 25; i++) {
+        const rev = minesGame.revealed.has(i), mine = minesGame.mineIndices.has(i);
+        let cls = 'mine-cell flex items-center justify-center', txt = '•';
+        if (rev && mine) { cls += ' boom'; txt = '💣'; } else if (rev) { cls += ' safe'; txt = '💎'; } else if (reveal && mine) { cls += ' reveal-mine'; txt = '💣'; }
+        html += `<button ${!minesGame.active || rev ? 'disabled' : ''} onclick="window.clickMineCell(${i})" class="${cls}">${txt}</button>`;
+      }
+      document.getElementById('minesBoard').innerHTML = html;
+      document.getElementById('minesMultDisplay').textContent = `x${minesGame.currentMult.toFixed(2)}`;
+      document.getElementById('minesNextMultDisplay').textContent = `x${calcMinesMult(minesGame.minesCount, minesGame.revealed.size + 1).toFixed(2)}`;
+      document.getElementById('minesPayoutDisplay').textContent = fmtPrice(Math.floor(minesGame.bet * minesGame.currentMult));
+      document.getElementById('minesCashoutBtn').disabled = !minesGame.active || minesGame.revealed.size === 0;
+      document.getElementById('minesStartBtn').disabled = minesGame.active;
+    }
+    window.startMines = () => { const bet = Math.floor(Number(document.getElementById('minesBetInput').value) || 0), m = Number(document.getElementById('minesCountSelect').value) || 3; if (bet <= 0 || state.balance < bet) { SoundFX.error(); return showToast('Недостаточно голды', 'err'); } state.balance -= bet; state.stats.minesPlayed += 1; const set = new Set(); while (set.size < m) set.add(Math.floor(Math.random() * 25)); minesGame = { active: true, bet, minesCount: m, mineIndices: set, revealed: new Set(), currentMult: 1 }; SoundFX.click(); saveState(); renderHeader(); renderMinesBoard(false); };
+    window.clickMineCell = i => { if (!minesGame.active || minesGame.revealed.has(i)) return; minesGame.revealed.add(i); if (minesGame.mineIndices.has(i)) { minesGame.active = false; minesGame.currentMult = 0; SoundFX.lose(); renderMinesBoard(true); return; } minesGame.currentMult = calcMinesMult(minesGame.minesCount, minesGame.revealed.size); SoundFX.coin(); renderMinesBoard(false); };
+    window.cashoutMines = () => { const pay = Math.floor(minesGame.bet * minesGame.currentMult); state.balance += pay; state.stats.winsCount += 1; minesGame.active = false; SoundFX.win(); showToast(`Забрано ${fmtPrice(pay)}`, 'win'); saveState(); renderHeader(); renderMinesBoard(true); };
+
+    window.resizeRocketCanvas = () => { const c = document.getElementById('rocketCanvas'); if (c) { c.width = c.clientWidth || 300; c.height = c.clientHeight || 220; } };
+    window.renderRocketHistory = () => { document.getElementById('rocketHistory').innerHTML = state.rocketHistory.slice(0, 6).map(x => `<span class="px-2 py-0.5 rounded bg-[#0d1424] text-amber-300 text-[10px] font-bold">${Number(x).toFixed(2)}x</span>`).join(''); };
+    window.handleRocketAction = () => {
+      const btn = document.getElementById('rocketActionBtn'), autoX = Number(document.getElementById('rocketAutoCashout')?.value || 0);
+      if (!rocketRunning) {
+        const bet = Math.floor(Number(document.getElementById('rocketBetInput').value) || 0); if (bet <= 0 || state.balance < bet) { SoundFX.error(); return showToast('Недостаточно голды', 'err'); }
+        state.balance -= bet; state.stats.rocketPlayed += 1; rocketBet = bet; rocketMult = 1; rocketCrashAt = Number((1.15 + Math.random() * 4.5).toFixed(2)); rocketRunning = true;
+        btn.textContent = 'Забрать'; btn.className = 'sm:col-span-4 py-2.5 rounded-xl btn-emerald font-display font-bold text-sm uppercase';
+        SoundFX.click(); saveState(); renderHeader();
+        rocketTimer = setInterval(() => {
+          rocketMult = Number((rocketMult + 0.05).toFixed(2)); document.getElementById('rocketMultText').textContent = `${rocketMult.toFixed(2)}x`;
+          if (autoX >= 1.05 && rocketMult >= autoX && rocketMult < rocketCrashAt) { window.handleRocketAction(); return; }
+          if (rocketMult >= rocketCrashAt) { clearInterval(rocketTimer); rocketRunning = false; state.rocketHistory.unshift(rocketCrashAt); SoundFX.lose(); btn.textContent = 'Запустить'; btn.className = 'sm:col-span-4 py-2.5 rounded-xl btn-gold font-display font-bold text-sm uppercase'; saveState(); renderRocketHistory(); }
+        }, 90);
+      } else {
+        clearInterval(rocketTimer); rocketRunning = false; const pay = Math.floor(rocketBet * rocketMult); state.balance += pay; state.rocketHistory.unshift(rocketMult);
+        SoundFX.win(); btn.textContent = 'Запустить'; btn.className = 'sm:col-span-4 py-2.5 rounded-xl btn-gold font-display font-bold text-sm uppercase'; showToast(`Забрано ${fmtPrice(pay)}`, 'win'); saveState(); renderHeader(); renderRocketHistory();
+      }
+    };
+
+    function renderQuests() { document.getElementById('questsList').innerHTML = QUESTS_DATA.map(q => `<div class="skin-card rarity-rare rounded-2xl p-3.5 space-y-2"><div class="font-display text-sm font-bold">${q.title}</div><div class="text-[11px] text-slate-400">${q.desc} (${Math.min(q.target, state.stats[q.metric] || 0)}/${q.target})</div>${state.claimedQuests.includes(q.id) ? '<span class="text-[10px] text-slate-400">Получено</span>' : (state.stats[q.metric] || 0) >= q.target ? `<button onclick="window.claimQuest('${q.id}')" class="px-3 py-1.5 rounded-xl btn-emerald font-black text-xs">Забрать</button>` : ''}</div>`).join(''); }
+    window.claimQuest = id => { const q = QUESTS_DATA.find(x => x.id === id); if (!q || state.claimedQuests.includes(id)) return; state.claimedQuests.push(id); state.inventory.push({ uid: `q_${Date.now()}`, skinId: q.rewardSkinId }); SoundFX.win(); saveState(); renderHeader(); renderQuests(); };
+
+    function renderLeaderboard() {
+      const accs = getLocalAccounts();
+      const rows = Object.entries(accs).map(([email, obj]) => { const inv = obj.data?.inventory || [], invVal = inv.reduce((a, i) => a + getSkinById(i.skinId).price, 0), bal = Number(obj.data?.balance || 0); return { name: obj.displayName || email.split('@')[0], score: bal + invVal }; });
+      const curInvVal = state.inventory.reduce((a, i) => a + getSkinById(i.skinId).price, 0);
+      rows.push({ name: state.user?.displayName || 'Вы', score: state.balance + curInvVal });
+      rows.sort((a, b) => b.score - a.score);
+      document.getElementById('leaderboardList').innerHTML = rows.slice(0, 10).map((r, idx) => `<div class="sub-panel p-3 flex justify-between items-center text-xs"><div class="flex items-center gap-2.5"><span class="font-display font-bold text-amber-300">#${idx + 1}</span><span class="font-extrabold">${r.name}</span></div><div class="font-display text-emerald-300">${fmtPrice(r.score)}</div></div>`).join('');
+    }
+
+    function renderInventory() {
+      const total = state.inventory.reduce((a, i) => a + getSkinById(i.skinId).price, 0);
+      document.getElementById('invCountText').textContent = state.inventory.length; document.getElementById('invValueText').textContent = fmtPrice(total); document.getElementById('invBalanceText').textContent = fmtPrice(state.balance);
+      document.getElementById('inventoryGrid').innerHTML = state.inventory.map(item => { const s = getSkinById(item.skinId); return `<div class="skin-card ${RARITIES[s.rarity].cls} p-3 rounded-2xl text-center space-y-1.5">${renderSkinSvg(s, 'w-14 h-9')}<div class="text-[10px] font-black truncate">${s.name}</div><div class="font-display text-[11px] text-amber-300">${fmtPrice(s.price)}</div><button onclick="SoundFX.coin(); window.sellInventoryItem('${item.uid}')" class="w-full py-1.5 rounded-lg bg-emerald-500/20 text-[10px] font-black text-emerald-300">Продать</button></div>`; }).join('');
+    }
+    window.sellInventoryItem = uid => { const idx = state.inventory.findIndex(i => i.uid === uid); if (idx === -1) return; state.balance += getSkinById(state.inventory[idx].skinId).price; state.inventory.splice(idx, 1); saveState(); renderHeader(); renderInventory(); renderArena(); };
+    function renderFullCatalog() { document.getElementById('catalogCountTitle').textContent = `Полный каталог скинов (${CATALOG_SKINS.length})`; document.getElementById('fullCatalogGrid').innerHTML = CATALOG_SKINS.map(s => `<div class="skin-card ${RARITIES[s.rarity].cls} p-2 rounded-xl text-center">${renderSkinSvg(s, 'w-12 h-8')}<div class="text-[9px] font-black truncate mt-1">${s.name}</div><div class="text-[9px] text-amber-300">${fmtPrice(s.price)}</div></div>`).join(''); }
+
+    const getCustomPromos = () => { try { return JSON.parse(localStorage.getItem(CUSTOM_PROMOS_KEY) || '{}'); } catch (e) { return {}; } };
+    const setCustomPromos = o => { try { localStorage.setItem(CUSTOM_PROMOS_KEY, JSON.stringify(o)); } catch (e) {} };
+    window.redeemPromo = (iid, sid) => { const code = (document.getElementById(iid)?.value || '').trim().toUpperCase(), promos = getCustomPromos(), p = promos[code]; if (!p || state.redeemedPromos.includes(code) || p.remaining <= 0) { document.getElementById(sid).textContent = 'Неверный код'; return; } p.remaining -= 1; promos[code] = p; setCustomPromos(promos); state.redeemedPromos.push(code); state.balance += p.reward; SoundFX.coin(); saveState(); renderHeader(); showToast(`+${fmtPrice(p.reward)}`, 'win'); };
+    window.openTopUpModal = () => document.getElementById('topUpModal').classList.remove('hidden');
+    window.closeTopUpModal = () => document.getElementById('topUpModal').classList.add('hidden');
+    window.openInboxModal = () => { state.inbox.forEach(m => m.read = true); saveState(); renderHeader(); document.getElementById('inboxList').innerHTML = state.inbox.map(m => `<div class="p-3 rounded-xl bg-[#0b1019] border border-slate-800"><div class="text-xs font-black text-amber-300">${m.title}</div><div class="text-xs text-slate-300">${m.body}</div></div>`).join(''); document.getElementById('inboxModal').classList.remove('hidden'); };
+    window.closeInboxModal = () => document.getElementById('inboxModal').classList.add('hidden');
+
+    window.setAuthMode = m => { authMode = m === 'register' ? 'register' : 'login'; document.getElementById('authTabLogin').className = 'py-1.5 rounded-lg text-xs font-black ' + (authMode === 'login' ? 'bg-amber-400 text-slate-950' : 'text-slate-400'); document.getElementById('authTabRegister').className = 'py-1.5 rounded-lg text-xs font-black ' + (authMode === 'register' ? 'bg-amber-400 text-slate-950' : 'text-slate-400'); document.getElementById('authNickWrap').classList.toggle('hidden', authMode !== 'register'); document.getElementById('authSubmitBtn').textContent = authMode === 'register' ? 'Создать аккаунт' : 'Войти'; };
+    function renderAuthModal() { const logged = !!state.user; document.getElementById('authLoggedInView').classList.toggle('hidden', !logged); document.getElementById('authFormsView').classList.toggle('hidden', logged); if (logged) { document.getElementById('profileAvatar').textContent = (state.user.displayName || 'P').charAt(0).toUpperCase(); document.getElementById('profileName').textContent = state.user.displayName || state.user.email.split('@')[0]; document.getElementById('profileEmail').textContent = state.user.email; document.getElementById('profileBalance').textContent = fmtPrice(state.balance); document.getElementById('profileSkinsCount').textContent = String(state.inventory.length); document.getElementById('profileWinsCount').textContent = String(state.stats.winsCount || 0); } }
+    window.openAuthModal = () => { window.setAuthMode(authMode); renderAuthModal(); document.getElementById('authModal').classList.remove('hidden'); };
+    window.closeAuthModal = () => document.getElementById('authModal').classList.add('hidden');
+    window.submitAuthForm = async function (ev) {
+      ev.preventDefault();
+      const email = (document.getElementById('authEmailInput').value || '').trim().toLowerCase(), pass = document.getElementById('authPasswordInput').value || '', nick = (document.getElementById('authNickInput').value || '').trim() || email.split('@')[0];
+      if (window.StandoffCloud?.configured) {
+        try {
+          if (authMode === 'register') { await window.StandoffCloud.signUp(email, pass, nick); showToast('Аккаунт создан.', 'win'); }
+          else { await window.StandoffCloud.signIn(email, pass); await window.syncCloudGold(true); window.closeAuthModal(); }
+          return;
+        } catch (e) { document.getElementById('authErrorText').textContent = e.message; return; }
+      }
+      const accs = getLocalAccounts();
+      if (authMode === 'register') accs[email] = { password: pass, displayName: nick, data: { balance: 150, inventory: state.inventory } };
+      else if (!accs[email] || accs[email].password !== pass) { document.getElementById('authErrorText').textContent = 'Неверные данные'; return; }
+      setLocalAccounts(accs); localStorage.setItem(ACTIVE_EMAIL_KEY, email); state.user = { email, displayName: accs[email].displayName }; Object.assign(state, accs[email].data || {});
+      renderHeader(); renderAuthModal(); renderArena(); window.closeAuthModal();
+    };
+    window.logoutAccount = async () => { if (window.StandoffCloud?.configured) { try { await window.StandoffCloud.signOut(); } catch (e) {} } localStorage.removeItem(ACTIVE_EMAIL_KEY); state.user = null; renderHeader(); renderAuthModal(); window.closeAuthModal(); };
+
+    function renderGlobalBanner(t) { const b = document.getElementById('globalBanner'); if (!t) return b.classList.add('hidden'); document.getElementById('globalBannerText').textContent = t; b.classList.remove('hidden'); }
+    window.dismissGlobalBanner = () => { localStorage.removeItem(GLOBAL_MSG_KEY); renderGlobalBanner(''); };
+    window.openAbuseModal = () => { if (isAdminUser()) document.getElementById('abuseModal').classList.remove('hidden'); };
+    window.closeAbuseModal = () => document.getElementById('abuseModal').classList.add('hidden');
+    window.handleGlobalAbuseAction = function (payload) {
+      if (!payload || (payload.eventId && markAbuseEventSeen(payload.eventId))) return;
+      if (payload.type === 'GLOBAL_MSG') { localStorage.setItem(GLOBAL_MSG_KEY, payload.text || ''); renderGlobalBanner(payload.text || ''); }
+      else if (payload.type === 'GIVE_GOLD') { const amt = Math.floor(Number(payload.amount) || 0); if (amt > 0) { state.balance += amt; saveState(); renderHeader(); showToast(`Глобальная раздача: +${fmtPrice(amt)}`, 'win'); } }
+      else if (payload.type === 'ZERO_ALL') { state.balance = 0; saveState(); renderHeader(); showToast('Баланс обнулён', 'err'); }
+      else if (payload.type === 'CREATE_PROMO' && payload.code) { const p = getCustomPromos(); p[payload.code] = { reward: payload.reward, remaining: payload.remaining }; setCustomPromos(p); }
+    };
+    window.sendGlobalMessage = async () => { const t = document.getElementById('abuseGlobalInput').value.trim(); if (!t) return; const p = { eventId: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, type: 'GLOBAL_MSG', text: t }; window.handleGlobalAbuseAction(p); if (bc) bc.postMessage(p); if (window.StandoffCloud?.sendAbuseAction) await window.StandoffCloud.sendAbuseAction(p); };
+    window.giveGoldToAll = async () => {
+      const now = Date.now(); if (now - lastGiveGoldClickAt < 600) return; lastGiveGoldClickAt = now;
+      const amt = Math.floor(Number(document.getElementById('abuseGiveGoldInput').value) || 0); if (amt <= 0) return;
+      const p = { eventId: `ev_${now}_${Math.random().toString(36).slice(2, 8)}`, type: 'GIVE_GOLD', amount: amt };
+      markAbuseEventSeen(p.eventId); state.balance += amt; saveState(); renderHeader(); SoundFX.coin(); showToast(`Глобальная раздача: +${fmtPrice(amt)}`, 'win');
+      if (bc) bc.postMessage(p); if (window.StandoffCloud?.sendAbuseAction) await window.StandoffCloud.sendAbuseAction(p);
+    };
+    window.createCustomPromo = async () => { const c = document.getElementById('abusePromoCode').value.trim().toUpperCase(), r = Number(document.getElementById('abusePromoReward').value) || 0, u = Number(document.getElementById('abusePromoUses').value) || 0; if (!c || !r || !u) return; const p = { eventId: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, type: 'CREATE_PROMO', code: c, reward: r, remaining: u }; window.handleGlobalAbuseAction(p); if (bc) bc.postMessage(p); if (window.StandoffCloud?.sendAbuseAction) await window.StandoffCloud.sendAbuseAction(p); document.getElementById('abusePromoList').innerHTML = Object.keys(getCustomPromos()).map(k => `<div>${k}: ${fmtPrice(getCustomPromos()[k].reward)} (${getCustomPromos()[k].remaining})</div>`).join(''); };
+    window.zeroManualTargetsGold = () => showToast('Обнуление по списку применено', 'info');
+    window.zeroAllPlayersGold = async () => { const p = { eventId: `ev_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, type: 'ZERO_ALL' }; markAbuseEventSeen(p.eventId); state.balance = 0; saveState(); renderHeader(); showToast('Баланс обнулён', 'err'); if (bc) bc.postMessage(p); if (window.StandoffCloud?.sendAbuseAction) await window.StandoffCloud.sendAbuseAction(p); };
+    if (bc) bc.onmessage = ev => window.handleGlobalAbuseAction(ev.data);
+
+    (function init() {
+      loadState();
+      if (localStorage.getItem(DESKTOP_MODE_KEY) === '1') window.applyDesktopMode(true);
+      buildWheelTicks(); renderRarityChips(); renderHeader();
+      pushLiveDrop('Shadow', getSkinById('karambit_gold'));
+      pushLiveDrop('Viktor', getSkinById('m9_dragon'));
+      window.switchTab('upgrader'); renderArena(); renderChancePresets(); window.renderCasesGrid(); renderContracts(); renderMinesBoard(false); renderRocketHistory(); renderInventory(); renderFullCatalog(); renderQuests(); renderLeaderboard();
+      const m = localStorage.getItem(GLOBAL_MSG_KEY); if (m) renderGlobalBanner(m);
+      setTimeout(() => window.syncCloudGold(false), 250);
+    })();
+  </script>
 </body>
 </html>

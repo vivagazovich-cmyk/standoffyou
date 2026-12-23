@@ -1,24 +1,26 @@
 (() => {
   'use strict';
 
-  const CHANNEL_NAME = 'standoff_you_so2_market_v20';
+  // --- Константы конфигурации модуля ---
+  const TABLE_MARKET = 'so2_market';
+  const TABLE_PROFILES = 'profiles';
+  const REALTIME_CHANNEL = 'sy_so2_market_pg_v20';
+
   const OPEN_BTN_ID = 'sy-m20-open-btn';
   const OVERLAY_ID = 'sy-m20-overlay';
   const DIALOG_ID = 'sy-m20-dialog';
   const PICKER_ID = 'sy-m20-picker';
   const STYLE_ID = 'sy-m20-style';
 
-  const LS_LISTINGS = 'sy_m20_listings_v1';
-  const LS_ORDERS = 'sy_m20_orders_v1';
-  const LS_TOMBSTONES = 'sy_m20_tombstones_v1';
-  const LS_PROCESSED = 'sy_m20_processed_trades_v1';
+  const LS_DELIVERED = 'sy_m20_delivered_trades_v1';
   const LS_LAST_PRICES = 'sy_m20_last_prices_v1';
 
-  const MARKET_FEE = 0.2;
+  const MARKET_FEE = 0.2; // Комиссия торговой площадки 20%
   const PAGE_SIZE = 48;
-  const MAX_TOMBSTONES = 300;
-  const MAX_PROCESSED = 300;
   const MAX_PRICE = 100000000;
+  const MAX_ORDER_QTY = 50;
+  const MAX_DELIVERED_CACHE = 300;
+  const MAX_SB_RETRIES = 15;
 
   const RARITY_META = {
     common: { label: 'Common', color: '#b0c3d9', order: 1 },
@@ -41,8 +43,14 @@
     { id: 'gloves', label: 'Перчатки' }
   ];
 
+  // Поля, которые используются при автоадаптации к схеме таблиц
+  const PROFILE_GOLD_COLS = ['gold', 'balance', 'coins', 'money'];
+  const PROFILE_INV_COLS = ['inventory', 'skins', 'items'];
+  const PROFILE_JSON_COLS = ['state', 'data', 'save_data', 'game_state', 'profile_data'];
+
   const tabInstanceId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
+  // --- Состояние модуля ---
   const state = {
     isOpen: false,
     activeTab: 'market', // 'market' | 'orders' | 'sales'
@@ -55,33 +63,49 @@
     stattrackOnly: false,
     sortBy: 'popular',
 
+    // Каталог из CATALOG_SKINS
     catalog: [],
     catalogById: new Map(),
     catalogByName: new Map(),
 
-    listings: [],
-    orders: [],
-    tombstones: new Set(),
-    processedTrades: new Set(),
+    // Облачные данные public.so2_market (без локальных заглушек)
+    rowsById: new Map(),
+    listings: [], // type === 'sell'
+    orders: [],   // type === 'buy'
+    detectedMarketCols: null, // Set<string> обнаруженных колонок so2_market
+    dbStatus: 'idle', // 'idle' | 'loading' | 'live' | 'error'
+    dbError: '',
+    isFetching: false,
     lastPrices: {},
 
+    // Идентификация игрока
     userId: '',
-    nick: 'STANDOFFYOU',
     email: '',
+    nick: 'STANDOFFYOU',
 
+    // Supabase Realtime
     supabase: null,
     channel: null,
     realtimeReady: false,
+    sbRetryCount: 0,
+    sbRetryTimer: null,
 
-    activeBookKey: null,
+    // Стакан заявок
+    activeBookItemId: null,
     activeBookStatTrack: false,
     activeBookAction: 'none', // 'none' | 'order' | 'sell'
-    selectedSellIdx: -1,
+    selectedSellUid: '',
+
+    // Блокировка повторных кликов и дедупликация доставок
+    busyKeys: new Set(),
+    deliveredTrades: new Set(),
 
     searchTimer: null,
+    rtRefreshTimer: null,
     booted: false
   };
 
+  // --- Утилиты ---
   function esc(str) {
     return String(str == null ? '' : str).replace(/[&<>"']/g, (m) => ({
       '&': '&amp;',
@@ -96,6 +120,10 @@
     return String(str || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
+  function normEmail(str) {
+    return String(str || '').trim().toLowerCase();
+  }
+
   function roundGold(val) {
     const n = Number(val);
     if (!Number.isFinite(n) || n <= 0) return 0;
@@ -105,7 +133,7 @@
   function calcSellerNet(price) {
     const p = roundGold(price);
     if (p <= 0) return 0;
-    return roundGold(p * (1 - MARKET_FEE));
+    return Math.round(p * (1 - MARKET_FEE) * 100) / 100;
   }
 
   function fmtGold(val) {
@@ -118,15 +146,27 @@
     return parts.join('.');
   }
 
+  function genId(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function parsePrice(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (typeof raw === 'string') {
+      const cleaned = raw.replace(/\s+/g, '').replace(/g$/i, '').replace(/[^\d.,-]/g, '').replace(',', '.');
+      const n = parseFloat(cleaned);
+      return Number.isFinite(n) ? n : 0;
+    }
+    return 0;
+  }
+
   function safeToast(msg, type = 'info') {
     if (type === 'win') type = 'info';
     if (typeof window.showToast === 'function') {
-      try { window.showToast(msg, type); } catch (_) {}
+      try {
+        window.showToast(msg, type);
+      } catch (_) {}
     }
-  }
-
-  function genId(prefix) {
-    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   }
 
   function loadJson(key, fallback) {
@@ -145,56 +185,20 @@
     } catch (_) {}
   }
 
-  function loadMarketStorage() {
-    const listings = loadJson(LS_LISTINGS, []);
-    const orders = loadJson(LS_ORDERS, []);
-    const tombstones = loadJson(LS_TOMBSTONES, []);
-    const processed = loadJson(LS_PROCESSED, []);
+  function loadCaches() {
+    const delivered = loadJson(LS_DELIVERED, []);
+    state.deliveredTrades = new Set(Array.isArray(delivered) ? delivered.slice(-MAX_DELIVERED_CACHE) : []);
     const lastPrices = loadJson(LS_LAST_PRICES, {});
-
-    state.tombstones = new Set(Array.isArray(tombstones) ? tombstones.slice(-MAX_TOMBSTONES) : []);
-    state.processedTrades = new Set(Array.isArray(processed) ? processed.slice(-MAX_PROCESSED) : []);
     state.lastPrices = lastPrices && typeof lastPrices === 'object' ? lastPrices : {};
-
-    state.listings = Array.isArray(listings)
-      ? listings.filter((l) => l && l.id && !state.tombstones.has(l.id) && Number(l.price) > 0)
-      : [];
-    state.orders = Array.isArray(orders)
-      ? orders.filter((o) => o && o.id && !state.tombstones.has(o.id) && Number(o.price) > 0 && Number(o.qty) > 0)
-      : [];
   }
 
-  function persistListings() {
-    saveJson(LS_LISTINGS, state.listings);
-  }
-
-  function persistOrders() {
-    saveJson(LS_ORDERS, state.orders);
-  }
-
-  function addTombstone(id) {
-    if (!id) return;
-    state.tombstones.add(id);
-    if (state.tombstones.size > MAX_TOMBSTONES) {
-      const arr = Array.from(state.tombstones).slice(-MAX_TOMBSTONES);
-      state.tombstones = new Set(arr);
-    }
-    saveJson(LS_TOMBSTONES, Array.from(state.tombstones));
-  }
-
-  function markTradeProcessed(tradeId) {
+  function markTradeDelivered(tradeId) {
     if (!tradeId) return false;
-    const diskList = loadJson(LS_PROCESSED, []);
-    const diskSet = new Set(Array.isArray(diskList) ? diskList : []);
-    if (state.processedTrades.has(tradeId) || diskSet.has(tradeId)) {
-      state.processedTrades.add(tradeId);
-      return false;
-    }
-    state.processedTrades.add(tradeId);
-    diskSet.add(tradeId);
-    const trimmed = Array.from(diskSet).slice(-MAX_PROCESSED);
-    state.processedTrades = new Set(trimmed);
-    saveJson(LS_PROCESSED, trimmed);
+    if (state.deliveredTrades.has(tradeId)) return false;
+    state.deliveredTrades.add(tradeId);
+    const arr = Array.from(state.deliveredTrades).slice(-MAX_DELIVERED_CACHE);
+    state.deliveredTrades = new Set(arr);
+    saveJson(LS_DELIVERED, arr);
     return true;
   }
 
@@ -205,6 +209,33 @@
     saveJson(LS_LAST_PRICES, state.lastPrices);
   }
 
+  // --- Поиск инициализированного клиента Supabase ---
+  function isValidSupabaseClient(obj) {
+    return Boolean(
+      obj &&
+      typeof obj === 'object' &&
+      typeof obj.from === 'function' &&
+      typeof obj.channel === 'function'
+    );
+  }
+
+  function resolveSupabaseClient() {
+    if (isValidSupabaseClient(state.supabase)) return state.supabase;
+    if (isValidSupabaseClient(window.supabaseClient)) return window.supabaseClient;
+    if (isValidSupabaseClient(window.sb)) return window.sb;
+    if (isValidSupabaseClient(window.supabase)) return window.supabase;
+
+    for (const k of Object.keys(window)) {
+      if (k === 'supabase') continue;
+      try {
+        const val = window[k];
+        if (isValidSupabaseClient(val) && val.realtime) return val;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  // --- Определение личности игрока (email, userId, nick) ---
   function isJwtValid(token) {
     if (!token || typeof token !== 'string') return false;
     const parts = token.split('.');
@@ -222,8 +253,11 @@
     }
   }
 
-  function resolveIdentity() {
-    let auth = null;
+  function getGameState() {
+    return window.state || window.gameState || window.USER_DATA || null;
+  }
+
+  function readAuthFromStorage() {
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -231,27 +265,85 @@
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         let parsed;
-        try { parsed = JSON.parse(raw); } catch (_) { continue; }
+        try {
+          parsed = JSON.parse(raw);
+        } catch (_) {
+          continue;
+        }
         const sess = parsed && (parsed.currentSession || parsed.session || parsed);
         const user = sess && (sess.user || parsed.user);
         const token = sess && (sess.access_token || sess.accessToken);
-        if (user && isJwtValid(token)) {
+        if (user && (!token || isJwtValid(token))) {
           const meta = user.user_metadata || {};
           const metaNick = typeof (meta.nick || meta.username || meta.nickname || meta.name) === 'string'
             ? (meta.nick || meta.username || meta.nickname || meta.name).trim()
             : '';
-          auth = {
-            email: typeof user.email === 'string' ? user.email.trim().toLowerCase() : '',
-            userId: String(user.id || user.email || ''),
+          return {
+            email: normEmail(user.email),
+            userId: String(user.id || normEmail(user.email) || ''),
             metaNick
           };
-          break;
         }
       }
     } catch (_) {}
+    return null;
+  }
 
+  async function resolveIdentityAsync() {
+    let email = '';
+    let userId = '';
+    let metaNick = '';
+
+    const sb = resolveSupabaseClient();
+    if (sb && sb.auth) {
+      try {
+        if (typeof sb.auth.getUser === 'function') {
+          const { data, error } = await sb.auth.getUser();
+          if (!error && data && data.user) {
+            email = normEmail(data.user.email);
+            userId = String(data.user.id || email || '');
+            const m = data.user.user_metadata || {};
+            metaNick = String(m.nick || m.username || m.nickname || m.name || '').trim();
+          }
+        }
+        if (!email && typeof sb.auth.getSession === 'function') {
+          const { data, error } = await sb.auth.getSession();
+          const sess = data && data.session;
+          if (!error && sess && sess.user) {
+            email = normEmail(sess.user.email);
+            userId = String(sess.user.id || email || '');
+            const m = sess.user.user_metadata || {};
+            metaNick = String(m.nick || m.username || m.nickname || m.name || '').trim();
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!email) {
+      const storageAuth = readAuthFromStorage();
+      if (storageAuth) {
+        email = storageAuth.email;
+        userId = storageAuth.userId;
+        metaNick = metaNick || storageAuth.metaNick;
+      }
+    }
+
+    resolveLocalProfileFallback(email, userId, metaNick);
+  }
+
+  function resolveIdentitySync() {
+    const auth = readAuthFromStorage();
+    resolveLocalProfileFallback(
+      auth ? auth.email : '',
+      auth ? auth.userId : '',
+      auth ? auth.metaNick : ''
+    );
+  }
+
+  function resolveLocalProfileFallback(authEmail, authUserId, authMetaNick) {
     let cacheNick = '';
     let cacheEmail = '';
+
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -259,24 +351,31 @@
         const raw = localStorage.getItem(key);
         if (!raw || (!raw.trim().startsWith('{') && !raw.trim().startsWith('['))) continue;
         let parsed;
-        try { parsed = JSON.parse(raw); } catch (_) { continue; }
+        try {
+          parsed = JSON.parse(raw);
+        } catch (_) {
+          continue;
+        }
         const cNick =
           (parsed && (parsed.nick || parsed.username || parsed.nickname)) ||
           (parsed && parsed.profile && (parsed.profile.nick || parsed.profile.username || parsed.profile.nickname)) ||
           (parsed && parsed.state && (parsed.state.nick || parsed.state.username || parsed.state.nickname));
         if (!cacheNick && typeof cNick === 'string' && cNick.trim()) cacheNick = cNick.trim();
+
         const cEmail =
           (parsed && parsed.email) ||
           (parsed && parsed.profile && parsed.profile.email) ||
           (parsed && parsed.user && parsed.user.email);
-        if (!cacheEmail && typeof cEmail === 'string' && cEmail.includes('@')) cacheEmail = cEmail.trim().toLowerCase();
+        if (!cacheEmail && typeof cEmail === 'string' && cEmail.includes('@')) cacheEmail = normEmail(cEmail);
       }
     } catch (_) {}
 
     let headerNick = '';
     const header = document.querySelector('body > header') || document.querySelector('header');
     if (header) {
-      const profileEl = header.querySelector('[data-profile-nick], [data-user-nick], #header-nick, #profile-nick, .profile-nick, .user-nick');
+      const profileEl = header.querySelector(
+        '[data-profile-nick], [data-user-nick], #header-nick, #profile-nick, .profile-nick, .user-nick'
+      );
       if (profileEl && profileEl.textContent) {
         headerNick = profileEl.textContent.replace(/[🟢🔴👑🛠💬⚡]/g, '').trim();
       } else {
@@ -297,19 +396,25 @@
     const gsNick = gs && typeof (gs.nick || gs.username || gs.nickname) === 'string'
       ? (gs.nick || gs.username || gs.nickname).trim()
       : '';
+    const gsEmail = gs && typeof gs.email === 'string' && gs.email.includes('@')
+      ? normEmail(gs.email)
+      : '';
 
-    const nick = headerNick || gsNick || cacheNick || (auth && auth.metaNick) || 'STANDOFFYOU';
-    const email = (auth && auth.email) || cacheEmail || '';
-
-    state.nick = nick.slice(0, 28);
-    state.email = email;
-    state.userId = (auth && auth.userId) || (email ? `mail_${email}` : `local_${norm(state.nick)}`);
+    state.email = authEmail || gsEmail || cacheEmail || '';
+    state.userId = authUserId || state.email || '';
+    state.nick = (headerNick || gsNick || cacheNick || authMetaNick || (state.email ? state.email.split('@')[0] : 'Игрок')).slice(0, 28);
   }
 
-  function getGameState() {
-    return window.state || window.gameState || window.USER_DATA || null;
+  function ensureTradingEmail() {
+    resolveIdentitySync();
+    if (!state.email) {
+      safeToast('Войдите в аккаунт (нужен email), чтобы торговать на глобальном рынке', 'info');
+      return false;
+    }
+    return true;
   }
 
+  // --- Работа с локальным балансом и инвентарём ---
   function isLiveFeedEl(el) {
     if (!el || !el.closest) return false;
     return Boolean(
@@ -326,15 +431,6 @@
       if (/^[\d\s.,]+\s*G$/i.test(txt)) return el;
     }
     return null;
-  }
-
-  function parsePrice(raw) {
-    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
-    if (typeof raw === 'string') {
-      const n = parseFloat(raw.replace(/\s+/g, '').replace(/g$/i, '').replace(/[^\d.,-]/g, '').replace(',', '.'));
-      return Number.isFinite(n) ? n : 0;
-    }
-    return 0;
   }
 
   function getGold() {
@@ -363,18 +459,26 @@
 
     saveGame();
     if (typeof window.renderHeader === 'function') {
-      try { window.renderHeader(); } catch (_) {}
+      try {
+        window.renderHeader();
+      } catch (_) {}
     }
   }
 
   function saveGame() {
     if (typeof window.saveState === 'function') {
-      try { window.saveState(); } catch (_) {}
+      try {
+        window.saveState();
+      } catch (_) {}
     } else if (typeof window.saveGame === 'function') {
-      try { window.saveGame(); } catch (_) {}
+      try {
+        window.saveGame();
+      } catch (_) {}
     }
     if (typeof window.renderInventory === 'function') {
-      try { window.renderInventory(); } catch (_) {}
+      try {
+        window.renderInventory();
+      } catch (_) {}
     }
   }
 
@@ -391,11 +495,202 @@
     return window.inventory;
   }
 
+  // --- Работа с таблицей public.profiles (начисление продавцу и синхронизация) ---
+  function findGoldTargetInProfile(row) {
+    if (!row || typeof row !== 'object') return null;
+    for (const col of PROFILE_GOLD_COLS) {
+      if (col in row && (typeof row[col] === 'number' || typeof row[col] === 'string')) {
+        const parsed = parsePrice(row[col]);
+        if (Number.isFinite(parsed)) return { mode: 'col', col, value: roundGold(parsed) };
+      }
+    }
+    for (const jCol of PROFILE_JSON_COLS) {
+      const obj = row[jCol];
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const key of PROFILE_GOLD_COLS) {
+          if (key in obj && (typeof obj[key] === 'number' || typeof obj[key] === 'string')) {
+            return { mode: 'json', col: jCol, key, value: roundGold(parsePrice(obj[key])) };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function findInventoryTargetInProfile(row) {
+    if (!row || typeof row !== 'object') return null;
+    for (const col of PROFILE_INV_COLS) {
+      if (col in row && Array.isArray(row[col])) {
+        return { mode: 'col', col, items: row[col].slice() };
+      }
+    }
+    for (const jCol of PROFILE_JSON_COLS) {
+      const obj = row[jCol];
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const key of PROFILE_INV_COLS) {
+          if (key in obj && Array.isArray(obj[key])) {
+            return { mode: 'json', col: jCol, key, items: obj[key].slice() };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async function fetchProfileByEmail(email) {
+    const sb = resolveSupabaseClient();
+    const target = normEmail(email);
+    if (!sb || !target) return null;
+
+    try {
+      const { data, error } = await sb
+        .from(TABLE_PROFILES)
+        .select('*')
+        .eq('email', target)
+        .maybeSingle();
+      if (!error && data) return { row: data, matchCol: 'email', matchVal: data.email || target };
+
+      // Попробуем без учёта регистра, если email сохранён с заглавными буквами
+      const resIlike = await sb
+        .from(TABLE_PROFILES)
+        .select('*')
+        .ilike('email', target)
+        .maybeSingle();
+      if (!resIlike.error && resIlike.data) {
+        return { row: resIlike.data, matchCol: 'email', matchVal: resIlike.data.email };
+      }
+    } catch (err) {
+      console.warn('[Module20] Ошибка чтения profiles по email:', err);
+    }
+    return null;
+  }
+
+  async function creditSellerInProfiles(sellerEmail, netAmount) {
+    const sb = resolveSupabaseClient();
+    const target = normEmail(sellerEmail);
+    const amount = roundGold(netAmount);
+    if (!sb || !target || !(amount > 0)) return { ok: false, reason: 'invalid' };
+
+    try {
+      const found = await fetchProfileByEmail(target);
+      if (!found) {
+        console.warn('[Module20] Профиль продавца не найден в public.profiles:', target);
+        return { ok: false, reason: 'not_found' };
+      }
+
+      const goldTarget = findGoldTargetInProfile(found.row);
+      if (!goldTarget) {
+        console.warn('[Module20] В public.profiles не найдено поле баланса (gold/balance/coins).');
+        return { ok: false, reason: 'no_gold_column' };
+      }
+
+      const nextGold = roundGold(goldTarget.value + amount);
+      let patch = {};
+      if (goldTarget.mode === 'col') {
+        patch[goldTarget.col] = nextGold;
+      } else {
+        patch[goldTarget.col] = Object.assign({}, found.row[goldTarget.col], { [goldTarget.key]: nextGold });
+      }
+
+      const { data: updated, error } = await sb
+        .from(TABLE_PROFILES)
+        .update(patch)
+        .eq(found.matchCol, found.matchVal)
+        .select()
+        .maybeSingle();
+
+      if (error || !updated) {
+        console.warn('[Module20] Не удалось начислить Gold продавцу в profiles (проверьте RLS):', error);
+        return { ok: false, reason: error ? error.message : 'rls_blocked' };
+      }
+      return { ok: true, nextGold };
+    } catch (err) {
+      console.warn('[Module20] Исключение при начислении продавцу:', err);
+      return { ok: false, reason: String(err && err.message || err) };
+    }
+  }
+
+  async function deliverSkinToBuyerInProfiles(buyerEmail, skinObj) {
+    const sb = resolveSupabaseClient();
+    const target = normEmail(buyerEmail);
+    if (!sb || !target || !skinObj) return { ok: false, reason: 'invalid' };
+
+    try {
+      const found = await fetchProfileByEmail(target);
+      if (!found) return { ok: false, reason: 'not_found' };
+
+      const invTarget = findInventoryTargetInProfile(found.row);
+      if (!invTarget) return { ok: false, reason: 'no_inv_column' };
+
+      invTarget.items.push(skinObj);
+      let patch = {};
+      if (invTarget.mode === 'col') {
+        patch[invTarget.col] = invTarget.items;
+      } else {
+        patch[invTarget.col] = Object.assign({}, found.row[invTarget.col], { [invTarget.key]: invTarget.items });
+      }
+
+      const { data: updated, error } = await sb
+        .from(TABLE_PROFILES)
+        .update(patch)
+        .eq(found.matchCol, found.matchVal)
+        .select()
+        .maybeSingle();
+
+      if (error || !updated) {
+        console.warn('[Module20] Не удалось записать скин покупателю в profiles (проверьте RLS):', error);
+        return { ok: false, reason: error ? error.message : 'rls_blocked' };
+      }
+      return { ok: true };
+    } catch (err) {
+      console.warn('[Module20] Исключение при доставке скина покупателю:', err);
+      return { ok: false, reason: String(err && err.message || err) };
+    }
+  }
+
+  async function syncOwnProfileState() {
+    const sb = resolveSupabaseClient();
+    if (!sb || !state.email) return;
+    try {
+      const found = await fetchProfileByEmail(state.email);
+      if (!found) return;
+
+      const patch = {};
+      const goldTarget = findGoldTargetInProfile(found.row);
+      const currentGold = getGold();
+      if (goldTarget) {
+        if (goldTarget.mode === 'col') {
+          patch[goldTarget.col] = currentGold;
+        } else {
+          patch[goldTarget.col] = Object.assign({}, found.row[goldTarget.col], { [goldTarget.key]: currentGold });
+        }
+      }
+
+      const invTarget = findInventoryTargetInProfile(found.row);
+      const currentInv = getInventoryRef();
+      if (invTarget) {
+        if (invTarget.mode === 'col') {
+          patch[invTarget.col] = currentInv;
+        } else {
+          const base = patch[invTarget.col] || Object.assign({}, found.row[invTarget.col]);
+          base[invTarget.key] = currentInv;
+          patch[invTarget.col] = base;
+        }
+      }
+
+      if (Object.keys(patch).length === 0) return;
+      await sb.from(TABLE_PROFILES).update(patch).eq(found.matchCol, found.matchVal);
+    } catch (err) {
+      console.warn('[Module20] Ошибка синхронизации своего профиля:', err);
+    }
+  }
+
+  // --- Нормализация каталога CATALOG_SKINS ---
   function inferType(item) {
     if (!item) return 'rifle';
     const rawCat = norm(item.category);
-    const rawType = norm(item.type);
-    const name = norm(`${item.weapon || ''} ${item.name || ''}`);
+    const rawType = norm(item.type || item.filter_type);
+    const name = norm(`${item.weapon || ''} ${item.name || item.item_name || ''}`);
 
     if (rawCat === 'knife' || rawType === 'knife') return 'knife';
     if (rawCat === 'gloves' || rawType === 'gloves') return 'gloves';
@@ -474,30 +769,34 @@
   function resolveCatalogItem(raw) {
     if (!raw) return null;
     if (typeof raw === 'string' || typeof raw === 'number') {
-      const idStr = String(raw);
-      return state.catalogById.get(idStr) || state.catalogByName.get(norm(idStr)) || null;
+      const str = String(raw);
+      return state.catalogById.get(str) || state.catalogByName.get(norm(str)) || null;
     }
     if (typeof raw === 'object') {
-      const byId = raw.id != null ? state.catalogById.get(String(raw.id)) : null;
-      if (byId) return byId;
-      if (raw.name) {
-        const byName = state.catalogByName.get(norm(raw.name));
-        if (byName) return byName;
+      const candidateId = raw.item_id ?? raw.skin_id ?? raw.itemId ?? raw.id;
+      if (candidateId != null && state.catalogById.has(String(candidateId))) {
+        return state.catalogById.get(String(candidateId));
       }
+      const candidateName = raw.item_name ?? raw.skin_name ?? raw.name ?? raw.title;
+      if (candidateName && state.catalogByName.has(norm(candidateName))) {
+        return state.catalogByName.get(norm(candidateName));
+      }
+      const fType = inferType(raw);
       const rarity = normRarity(raw.rarity);
+      const fallbackName = String(candidateName || candidateId || 'Skin');
       return {
-        id: String(raw.id || `custom_${norm(raw.name || 'item').replace(/[^a-z0-9]+/g, '_')}`),
-        name: String(raw.name || raw.title || 'Skin'),
-        weapon: String(raw.weapon || raw.name || 'Skin'),
+        id: String(candidateId || `custom_${norm(fallbackName).replace(/[^a-z0-9]+/g, '_')}`),
+        name: fallbackName,
+        weapon: String(raw.weapon || fallbackName),
         skin: String(raw.skin || ''),
-        category: inferType(raw) === 'knife' ? 'knife' : inferType(raw) === 'gloves' ? 'gloves' : 'weapon',
-        filterType: inferType(raw),
+        category: fType === 'knife' ? 'knife' : fType === 'gloves' ? 'gloves' : 'weapon',
+        filterType: fType,
         rarity,
         color: RARITY_META[rarity].color,
         rarityOrder: RARITY_META[rarity].order,
         price: roundGold(parsePrice(raw.price ?? raw.value ?? 10) || 10),
         collection: String(raw.collection || 'Standard'),
-        stattrackEligible: inferType(raw) !== 'gloves',
+        stattrackEligible: fType !== 'gloves',
         stattrackPrice: roundGold(parsePrice(raw.price ?? raw.value ?? 10) * 1.6),
         img: typeof raw.img === 'string' && /^(https?:|data:|\/)/i.test(raw.img) ? raw.img : ''
       };
@@ -517,10 +816,12 @@
       const isST = Boolean(isObj && (raw.stattrack || raw.statTrak || /^stattrack/i.test(String(raw.name || ''))));
       out.push({
         invIndex: i,
-        uid: isObj && raw.uid ? String(raw.uid) : '',
+        uid: isObj && raw.uid ? String(raw.uid) : `idx_${i}_${cat.id}`,
+        hasRealUid: Boolean(isObj && raw.uid),
         raw,
         itemId: cat.id,
         name: cat.name,
+        weapon: cat.weapon,
         rarity: cat.rarity,
         color: cat.color,
         collection: cat.collection,
@@ -535,31 +836,35 @@
     return out;
   }
 
-  function addSkinToInventory(skinPayload) {
-    const inv = getInventoryRef();
-    const cat = resolveCatalogItem(skinPayload);
-    const baseName = (cat && cat.name) || skinPayload.name || 'Skin';
-    const isST = Boolean(skinPayload.stattrack);
-    const itemPrice = roundGold(skinPayload.execPrice || skinPayload.price || (isST && cat ? cat.stattrackPrice : cat ? cat.price : 10));
-    const entry = {
+  function buildInventorySkinObject(skinData) {
+    const cat = resolveCatalogItem(skinData);
+    const baseName = (cat && cat.name) || skinData.name || 'Skin';
+    const isST = Boolean(skinData.stattrack);
+    const execPrice = roundGold(skinData.execPrice || skinData.price || (isST && cat ? cat.stattrackPrice : cat ? cat.price : 10));
+    return {
       uid: genId('inv'),
-      id: (cat && cat.id) || skinPayload.itemId || `skin_${Date.now()}`,
+      id: (cat && cat.id) || skinData.itemId || `skin_${Date.now()}`,
       name: baseName,
       displayName: isST ? `StatTrack™ ${baseName}` : baseName,
-      weapon: (cat && cat.weapon) || skinPayload.weapon || baseName,
+      weapon: (cat && cat.weapon) || skinData.weapon || baseName,
       skin: (cat && cat.skin) || '',
       category: (cat && cat.category) || 'weapon',
       type: (cat && cat.filterType) || 'rifle',
-      rarity: (cat && cat.rarity) || normRarity(skinPayload.rarity),
-      color: (cat && cat.color) || RARITY_META[normRarity(skinPayload.rarity)].color,
-      collection: (cat && cat.collection) || skinPayload.collection || 'Standard',
-      price: itemPrice,
-      value: itemPrice,
+      rarity: (cat && cat.rarity) || normRarity(skinData.rarity),
+      color: (cat && cat.color) || RARITY_META[normRarity(skinData.rarity)].color,
+      collection: (cat && cat.collection) || skinData.collection || 'Standard',
+      price: execPrice,
+      value: execPrice,
       stattrack: isST,
-      kills: Math.max(0, Math.floor(Number(skinPayload.kills) || 0)),
-      pattern: Number.isFinite(Number(skinPayload.pattern)) ? Math.floor(Number(skinPayload.pattern)) : Math.floor(Math.random() * 1000),
-      patternName: String(skinPayload.patternName || 'Standard')
+      kills: Math.max(0, Math.floor(Number(skinData.kills) || 0)),
+      pattern: Number.isFinite(Number(skinData.pattern)) ? Math.floor(Number(skinData.pattern)) : Math.floor(Math.random() * 1000),
+      patternName: String(skinData.patternName || 'Standard')
     };
+  }
+
+  function addSkinToInventory(skinData) {
+    const inv = getInventoryRef();
+    const entry = buildInventorySkinObject(skinData);
     inv.push(entry);
     saveGame();
     return entry;
@@ -568,7 +873,8 @@
   function removeInventoryEntry(invEntry) {
     const inv = getInventoryRef();
     if (!invEntry) return false;
-    if (invEntry.uid) {
+
+    if (invEntry.hasRealUid) {
       const idx = inv.findIndex((x) => x && typeof x === 'object' && String(x.uid) === invEntry.uid);
       if (idx !== -1) {
         inv.splice(idx, 1);
@@ -596,6 +902,7 @@
     return false;
   }
 
+  // --- SVG превью оружия ---
   function buildWeaponSvg(filterType, color) {
     const c = esc(color || '#94a3b8');
     let path = '';
@@ -624,657 +931,914 @@
     return buildWeaponSvg(item.filterType, item.color);
   }
 
-  function getActiveListingsFor(itemId, stattrack) {
-    const out = [];
-    for (const l of state.listings) {
-      if (!l || state.tombstones.has(l.id)) continue;
-      if (l.itemId !== itemId) continue;
-      if (typeof stattrack === 'boolean' && Boolean(l.stattrack) !== stattrack) continue;
-      out.push(l);
-    }
-    out.sort((a, b) => a.price - b.price || a.ts - b.ts);
-    return out;
+  // --- Слой работы с таблицей Supabase public.so2_market ---
+  function learnColumnsFromRow(row) {
+    if (!row || typeof row !== 'object') return;
+    if (!state.detectedMarketCols) state.detectedMarketCols = new Set();
+    for (const k of Object.keys(row)) state.detectedMarketCols.add(k);
   }
 
-  function getActiveOrdersFor(itemId, stattrack) {
-    const out = [];
-    for (const o of state.orders) {
-      if (!o || state.tombstones.has(o.id) || o.qty <= 0) continue;
-      if (o.itemId !== itemId) continue;
-      if (typeof stattrack === 'boolean' && Boolean(o.stattrack) !== stattrack) continue;
-      out.push(o);
+  function getQtyColName() {
+    if (state.detectedMarketCols) {
+      if (state.detectedMarketCols.has('quantity')) return 'quantity';
+      if (state.detectedMarketCols.has('qty')) return 'qty';
     }
-    out.sort((a, b) => b.price - a.price || a.ts - b.ts);
-    return out;
+    return 'quantity';
+  }
+
+  function normalizeMarketRow(raw) {
+    if (!raw || typeof raw !== 'object' || raw.id == null) return null;
+    learnColumnsFromRow(raw);
+
+    const type = norm(raw.type);
+    if (type !== 'sell' && type !== 'buy') return null;
+
+    const price = roundGold(parsePrice(raw.price ?? raw.cost ?? raw.amount));
+    if (!(price > 0)) return null;
+
+    const rawQty = raw.quantity ?? raw.qty ?? raw.count ?? 1;
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty <= 0) return null;
+
+    const sd = raw.skin_data && typeof raw.skin_data === 'object' ? raw.skin_data : {};
+    const cat = resolveCatalogItem(Object.assign({}, sd, raw));
+    const itemId = String(
+      raw.item_id ?? raw.skin_id ?? raw.itemId ?? sd.id ?? (cat ? cat.id : '')
+    ).trim();
+    const itemName = String(
+      raw.item_name ?? raw.skin_name ?? raw.name ?? sd.name ?? (cat ? cat.name : 'Skin')
+    ).trim();
+
+    if (!itemId && !itemName) return null;
+
+    const sellerEmail = normEmail(raw.seller_email ?? raw.owner_email ?? (type === 'sell' ? raw.email : ''));
+    const buyerEmail = normEmail(raw.buyer_email ?? (type === 'buy' ? (raw.email ?? raw.seller_email ?? raw.owner_email) : ''));
+
+    return {
+      id: raw.id,
+      idKey: String(raw.id),
+      type,
+      itemId: itemId || (cat ? cat.id : norm(itemName)),
+      name: itemName,
+      rarity: normRarity(raw.rarity ?? sd.rarity ?? (cat ? cat.rarity : 'common')),
+      collection: String(raw.collection ?? sd.collection ?? (cat ? cat.collection : 'Standard')),
+      filterType: inferType(Object.assign({}, cat || {}, raw)),
+      stattrack: Boolean(raw.stattrack ?? raw.stat_track ?? raw.is_stattrack ?? sd.stattrack),
+      kills: Math.max(0, Math.floor(Number(raw.kills ?? sd.kills ?? 0) || 0)),
+      pattern: Math.max(0, Math.min(999, Math.floor(Number(raw.pattern ?? sd.pattern ?? 0) || 0))),
+      patternName: String(raw.pattern_name ?? raw.patternName ?? sd.patternName ?? 'Standard'),
+      price,
+      qty,
+      qtyCol: 'quantity' in raw ? 'quantity' : 'qty' in raw ? 'qty' : null,
+      sellerEmail,
+      sellerNick: String(raw.seller_nick ?? raw.seller_name ?? raw.nick ?? (sellerEmail ? sellerEmail.split('@')[0] : 'Игрок')).slice(0, 28),
+      buyerEmail,
+      buyerNick: String(raw.buyer_nick ?? raw.buyer_name ?? raw.nick ?? (buyerEmail ? buyerEmail.split('@')[0] : 'Игрок')).slice(0, 28),
+      createdAt: raw.created_at ? Date.parse(raw.created_at) || Date.now() : Date.now(),
+      raw
+    };
+  }
+
+  function rebuildMarketArrays() {
+    const sells = [];
+    const buys = [];
+    for (const row of state.rowsById.values()) {
+      if (row.type === 'sell') sells.push(row);
+      else if (row.type === 'buy' && row.qty > 0) buys.push(row);
+    }
+    sells.sort((a, b) => a.price - b.price || a.createdAt - b.createdAt);
+    buys.sort((a, b) => b.price - a.price || a.createdAt - b.createdAt);
+    state.listings = sells;
+    state.orders = buys;
+  }
+
+  function upsertRawRow(raw) {
+    const normalized = normalizeMarketRow(raw);
+    if (!normalized) {
+      if (raw && raw.id != null) state.rowsById.delete(String(raw.id));
+      rebuildMarketArrays();
+      return false;
+    }
+    state.rowsById.set(normalized.idKey, normalized);
+    rebuildMarketArrays();
+    return true;
+  }
+
+  function removeRowById(id) {
+    if (id == null) return false;
+    const deleted = state.rowsById.delete(String(id));
+    if (deleted) rebuildMarketArrays();
+    return deleted;
+  }
+
+  function matchesItem(row, itemId, itemName, isST) {
+    const sameItem =
+      row.itemId === itemId ||
+      (itemName && norm(row.name) === norm(itemName));
+    if (!sameItem) return false;
+    if (typeof isST === 'boolean' && Boolean(row.stattrack) !== isST) return false;
+    return true;
+  }
+
+  function getActiveListingsFor(itemId, itemName, isST) {
+    return state.listings.filter((l) => matchesItem(l, itemId, itemName, isST));
+  }
+
+  function getActiveOrdersFor(itemId, itemName, isST) {
+    return state.orders.filter((o) => matchesItem(o, itemId, itemName, isST));
   }
 
   function getItemStatsMap() {
-    const map = new Map();
+    const mapById = new Map();
+    const mapByName = new Map();
     for (const l of state.listings) {
-      if (!l || state.tombstones.has(l.id)) continue;
       if (state.stattrackOnly && !l.stattrack) continue;
-      let st = map.get(l.itemId);
+
+      let st = mapById.get(l.itemId);
       if (!st) {
         st = { minPrice: Infinity, count: 0 };
-        map.set(l.itemId, st);
+        mapById.set(l.itemId, st);
       }
       st.count += 1;
       if (l.price < st.minPrice) st.minPrice = l.price;
+
+      const nk = norm(l.name);
+      if (nk) {
+        let stN = mapByName.get(nk);
+        if (!stN) {
+          stN = { minPrice: Infinity, count: 0 };
+          mapByName.set(nk, stN);
+        }
+        stN.count += 1;
+        if (l.price < stN.minPrice) stN.minPrice = l.price;
+      }
     }
-    return map;
+    return { mapById, mapByName };
   }
 
-  function resolveSupabaseClient() {
-    if (window.supabaseClient && typeof window.supabaseClient.channel === 'function') return window.supabaseClient;
-    if (window.sb && typeof window.sb.channel === 'function') return window.sb;
-    if (window.supabase && typeof window.supabase.channel === 'function') return window.supabase;
-    for (const k of Object.keys(window)) {
-      if (k === 'supabase') continue;
-      try {
-        const v = window[k];
-        if (v && typeof v === 'object' && typeof v.channel === 'function' && v.realtime) return v;
-      } catch (_) {}
+  // Загрузка всех актуальных лотов и запросов из public.so2_market
+  async function fetchAllMarketRows(silent = false) {
+    const sb = resolveSupabaseClient();
+    if (!sb) {
+      state.dbStatus = 'error';
+      state.dbError = 'Клиент Supabase не найден на странице.';
+      updateStatusBadge();
+      if (!silent && state.isOpen) refreshActiveViews();
+      return false;
     }
-    return null;
-  }
+    if (state.isFetching) return false;
+    state.isFetching = true;
 
-  function broadcastEvent(event, payload) {
-    if (!state.channel || !state.realtimeReady) return;
+    if (!silent) {
+      state.dbStatus = 'loading';
+      updateStatusBadge();
+    }
+
     try {
-      state.channel.send({
-        type: 'broadcast',
-        event,
-        payload: Object.assign({}, payload, { originTab: tabInstanceId, ts: payload.ts || Date.now() })
-      });
-    } catch (_) {}
-  }
+      const { data, error } = await sb
+        .from(TABLE_MARKET)
+        .select('*')
+        .order('created_at', { ascending: true });
 
-  function sanitizeListing(raw) {
-    if (!raw || typeof raw !== 'object' || !raw.id || !raw.itemId) return null;
-    const price = roundGold(Number(raw.price));
-    if (!(price > 0) || price > MAX_PRICE) return null;
-    return {
-      id: String(raw.id).slice(0, 80),
-      itemId: String(raw.itemId).slice(0, 120),
-      name: String(raw.name || 'Skin').slice(0, 80),
-      rarity: normRarity(raw.rarity),
-      collection: String(raw.collection || 'Standard').slice(0, 48),
-      filterType: inferType(raw),
-      stattrack: Boolean(raw.stattrack),
-      kills: Math.max(0, Math.floor(Number(raw.kills) || 0)),
-      pattern: Math.max(0, Math.min(999, Math.floor(Number(raw.pattern) || 0))),
-      patternName: String(raw.patternName || 'Standard').slice(0, 32),
-      price,
-      sellerId: String(raw.sellerId || '').slice(0, 120),
-      sellerNick: String(raw.sellerNick || 'Игрок').slice(0, 28),
-      ts: Number(raw.ts) || Date.now()
-    };
-  }
+      if (error) {
+        // Повтор без order('created_at'), если в схеме нет created_at
+        if (/created_at/i.test(error.message || '')) {
+          const retry = await sb.from(TABLE_MARKET).select('*');
+          if (retry.error) throw retry.error;
+          applyFetchedRows(retry.data || []);
+        } else {
+          throw error;
+        }
+      } else {
+        applyFetchedRows(data || []);
+      }
 
-  function sanitizeOrder(raw) {
-    if (!raw || typeof raw !== 'object' || !raw.id || !raw.itemId) return null;
-    const price = roundGold(Number(raw.price));
-    const qty = Math.floor(Number(raw.qty));
-    if (!(price > 0) || price > MAX_PRICE || !(qty > 0) || qty > 100) return null;
-    return {
-      id: String(raw.id).slice(0, 80),
-      itemId: String(raw.itemId).slice(0, 120),
-      name: String(raw.name || 'Skin').slice(0, 80),
-      rarity: normRarity(raw.rarity),
-      collection: String(raw.collection || 'Standard').slice(0, 48),
-      filterType: inferType(raw),
-      stattrack: Boolean(raw.stattrack),
-      price,
-      qty,
-      buyerId: String(raw.buyerId || '').slice(0, 120),
-      buyerNick: String(raw.buyerNick || 'Игрок').slice(0, 28),
-      ts: Number(raw.ts) || Date.now()
-    };
-  }
-
-  function upsertListing(raw) {
-    const clean = sanitizeListing(raw);
-    if (!clean || state.tombstones.has(clean.id)) return false;
-    const idx = state.listings.findIndex((l) => l.id === clean.id);
-    if (idx === -1) state.listings.push(clean);
-    else state.listings[idx] = clean;
-    persistListings();
-    return true;
-  }
-
-  function removeListingLocal(id, tombstone = true) {
-    const idx = state.listings.findIndex((l) => l.id === id);
-    if (idx !== -1) {
-      state.listings.splice(idx, 1);
-      persistListings();
+      state.dbStatus = state.realtimeReady ? 'live' : 'idle';
+      state.dbError = '';
+      updateStatusBadge();
+      if (state.isOpen) refreshActiveViews();
+      return true;
+    } catch (err) {
+      const msg = String((err && err.message) || err || 'Ошибка загрузки so2_market');
+      state.dbStatus = 'error';
+      state.dbError = msg;
+      console.warn('[Module20] Ошибка запроса public.so2_market:', err);
+      updateStatusBadge();
+      if (state.isOpen) refreshActiveViews();
+      return false;
+    } finally {
+      state.isFetching = false;
     }
-    if (tombstone) addTombstone(id);
   }
 
-  function upsertOrder(raw) {
-    const clean = sanitizeOrder(raw);
-    if (!clean || state.tombstones.has(clean.id)) return false;
-    const idx = state.orders.findIndex((o) => o.id === clean.id);
-    if (idx === -1) state.orders.push(clean);
-    else state.orders[idx] = clean;
-    persistOrders();
-    return true;
-  }
-
-  function removeOrderLocal(id, tombstone = true) {
-    const idx = state.orders.findIndex((o) => o.id === id);
-    if (idx !== -1) {
-      state.orders.splice(idx, 1);
-      persistOrders();
+  function applyFetchedRows(rows) {
+    state.rowsById.clear();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const normRow = normalizeMarketRow(r);
+        if (normRow) state.rowsById.set(normRow.idKey, normRow);
+      }
     }
-    if (tombstone) addTombstone(id);
+    rebuildMarketArrays();
   }
 
-  function updateConnectionBadge() {
-    const badge = document.getElementById('sy-m20-live-badge');
-    if (!badge) return;
-    if (state.realtimeReady) {
-      badge.textContent = '🟢 Live';
-      badge.style.color = '#4ade80';
-      badge.style.borderColor = 'rgba(74,222,128,0.4)';
-    } else {
-      badge.textContent = '🟡 Локально';
-      badge.style.color = '#fde047';
-      badge.style.borderColor = 'rgba(253,224,71,0.35)';
+  // Адаптивная вставка в public.so2_market (обрабатывает различия имён колонок)
+  async function insertMarketRowAdaptive(basePayload, fallbackEmail) {
+    const sb = resolveSupabaseClient();
+    if (!sb) return { data: null, error: new Error('Supabase не подключён') };
+
+    const payload = Object.assign({}, basePayload);
+    if (state.detectedMarketCols && state.detectedMarketCols.size > 0) {
+      if (!state.detectedMarketCols.has('quantity') && state.detectedMarketCols.has('qty') && 'quantity' in payload) {
+        payload.qty = payload.quantity;
+        delete payload.quantity;
+      }
+      if (!state.detectedMarketCols.has('item_name') && state.detectedMarketCols.has('name') && 'item_name' in payload) {
+        payload.name = payload.item_name;
+        delete payload.item_name;
+      }
+      if (!state.detectedMarketCols.has('item_id') && state.detectedMarketCols.has('skin_id') && 'item_id' in payload) {
+        payload.skin_id = payload.item_id;
+        delete payload.item_id;
+      }
+      for (const k of Object.keys(payload)) {
+        if (!state.detectedMarketCols.has(k)) delete payload[k];
+      }
     }
+
+    let missingQtyColumn = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const { data, error } = await sb.from(TABLE_MARKET).insert(payload).select().maybeSingle();
+      if (!error && data) {
+        learnColumnsFromRow(data);
+        return { data, error: null, missingQtyColumn };
+      }
+      if (!error) return { data: null, error: new Error('Пустой ответ от so2_market'), missingQtyColumn };
+
+      const errMsg = String(error.message || '');
+      const missingColMatch =
+        errMsg.match(/Could not find the '([^']+)' column/i) ||
+        errMsg.match(/column "([^"]+)" of relation .* does not exist/i);
+
+      if (missingColMatch && missingColMatch[1]) {
+        const col = missingColMatch[1];
+        if (col === 'quantity' && 'quantity' in payload && !('qty' in payload)) {
+          payload.qty = payload.quantity;
+          delete payload.quantity;
+          continue;
+        }
+        if (col === 'qty') {
+          missingQtyColumn = true;
+          delete payload.qty;
+          continue;
+        }
+        if (col === 'item_name' && 'item_name' in payload && !('name' in payload)) {
+          payload.name = payload.item_name;
+          delete payload.item_name;
+          continue;
+        }
+        if (col === 'item_id' && 'item_id' in payload && !('skin_id' in payload)) {
+          payload.skin_id = payload.item_id;
+          delete payload.item_id;
+          continue;
+        }
+        if (col in payload) {
+          delete payload[col];
+          continue;
+        }
+      }
+
+      const nullMatch = errMsg.match(/null value in column "([^"]+)"/i);
+      if (nullMatch && nullMatch[1]) {
+        const ncol = nullMatch[1];
+        if (ncol === 'seller_email' && fallbackEmail) {
+          payload.seller_email = fallbackEmail;
+          continue;
+        }
+        if (ncol === 'buyer_email' && fallbackEmail) {
+          payload.buyer_email = fallbackEmail;
+          continue;
+        }
+        if (ncol === 'seller_nick') {
+          payload.seller_nick = state.nick;
+          continue;
+        }
+        if (ncol === 'buyer_nick') {
+          payload.buyer_nick = state.nick;
+          continue;
+        }
+      }
+
+      return { data: null, error, missingQtyColumn };
+    }
+
+    return { data: null, error: new Error('Не удалось согласовать схему колонок public.so2_market'), missingQtyColumn };
+  }
+
+  // --- Подписка Supabase Realtime (postgres_changes + broadcast мгновенной доставки) ---
+  function scheduleRealtimeRefresh() {
+    if (!state.isOpen) return;
+    clearTimeout(state.rtRefreshTimer);
+    state.rtRefreshTimer = setTimeout(() => {
+      updateTabCounts();
+      if (state.activeTab === 'market') renderMarketGrid();
+      else if (state.activeTab === 'orders') renderMyOrders();
+      else if (state.activeTab === 'sales') renderMySales();
+
+      const dlg = document.getElementById(DIALOG_ID);
+      if (dlg && dlg.classList.contains('is-open') && state.activeBookItemId) {
+        // Не перетираем форму ввода, если игрок сейчас печатает цену/количество
+        if (state.activeBookAction === 'none') {
+          renderOrderBook();
+        } else {
+          refreshOrderBookListsOnly();
+        }
+      }
+    }, 60);
+  }
+
+  function handlePostgresChange(payload) {
+    if (!payload || !payload.eventType) return;
+    if (payload.eventType === 'DELETE') {
+      const oldId = payload.old && payload.old.id;
+      if (oldId != null) removeRowById(oldId);
+    } else if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+      if (payload.new) upsertRawRow(payload.new);
+    }
+    scheduleRealtimeRefresh();
   }
 
   function connectRealtime() {
     const sb = resolveSupabaseClient();
-    if (!sb || state.channel) return;
+    if (!sb) {
+      if (state.sbRetryCount < MAX_SB_RETRIES && !state.sbRetryTimer) {
+        state.sbRetryCount += 1;
+        state.sbRetryTimer = setTimeout(() => {
+          state.sbRetryTimer = null;
+          connectRealtime();
+        }, 1000);
+      }
+      return;
+    }
+
     state.supabase = sb;
-    resolveIdentity();
+    if (state.channel) return;
 
-    const ch = sb.channel(CHANNEL_NAME, { config: { presence: { key: `${state.userId}_${tabInstanceId}` } } });
+    const ch = sb.channel(REALTIME_CHANNEL);
 
-    ch.on('broadcast', { event: 'market_sync_request' }, ({ payload }) => {
-      if (payload && payload.originTab === tabInstanceId) return;
-      broadcastEvent('market_sync_state', {
-        listings: state.listings.slice(-150),
-        orders: state.orders.slice(-150),
-        tombstones: Array.from(state.tombstones).slice(-100)
-      });
-    });
+    ch.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: TABLE_MARKET },
+      handlePostgresChange
+    );
 
-    ch.on('broadcast', { event: 'market_sync_state' }, ({ payload }) => {
+    // Доп. broadcast только для мгновенной доставки скина онлайн-покупателю при закрытии его buy-ордера
+    ch.on('broadcast', { event: 'so2_market_buyer_delivery' }, ({ payload }) => {
       if (!payload || payload.originTab === tabInstanceId) return;
-      let changed = false;
-      if (Array.isArray(payload.tombstones)) {
-        for (const id of payload.tombstones) {
-          addTombstone(id);
-          removeListingLocal(id, false);
-          removeOrderLocal(id, false);
-        }
-        changed = true;
+      resolveIdentitySync();
+      if (!state.email || normEmail(payload.buyerEmail) !== state.email) return;
+      if (!markTradeDelivered(String(payload.tradeId || ''))) return;
+
+      if (payload.skin) {
+        addSkinToInventory(Object.assign({}, payload.skin, { execPrice: payload.execPrice }));
+        recordLastPrice(payload.skin.itemId, Boolean(payload.skin.stattrack), Number(payload.execPrice));
+        safeToast(
+          `Ваш запрос сработал! Получен ${payload.skin.stattrack ? 'StatTrack™ ' : ''}${payload.skin.name} (${fmtGold(payload.execPrice)} G)`,
+          'info'
+        );
       }
-      if (Array.isArray(payload.listings)) {
-        for (const l of payload.listings) {
-          if (upsertListing(l)) changed = true;
-        }
-      }
-      if (Array.isArray(payload.orders)) {
-        for (const o of payload.orders) {
-          if (upsertOrder(o)) changed = true;
-        }
-      }
-      if (changed && state.isOpen) refreshActiveViews();
-    });
-
-    ch.on('broadcast', { event: 'market_listing_new' }, ({ payload }) => {
-      if (!payload || payload.originTab === tabInstanceId) return;
-      const listing = sanitizeListing(payload.listing);
-      if (!listing || state.tombstones.has(listing.id)) return;
-      upsertListing(listing);
-
-      // Check if one of MY resting buy orders automatically matches this new listing
-      if (listing.sellerId !== state.userId) {
-        const myMatchingOrders = state.orders
-          .filter(
-            (o) =>
-              o.buyerId === state.userId &&
-              o.itemId === listing.itemId &&
-              Boolean(o.stattrack) === Boolean(listing.stattrack) &&
-              o.price >= listing.price &&
-              o.qty > 0
-          )
-          .sort((a, b) => b.price - a.price || a.ts - b.ts);
-
-        if (myMatchingOrders.length > 0) {
-          executeOrderAutoMatch(myMatchingOrders[0], listing);
-          return;
-        }
-      }
-
-      if (state.isOpen) refreshActiveViews();
-    });
-
-    ch.on('broadcast', { event: 'market_listing_cancel' }, ({ payload }) => {
-      if (!payload || payload.originTab === tabInstanceId || !payload.listingId) return;
-      removeListingLocal(String(payload.listingId), true);
-      if (state.isOpen) refreshActiveViews();
-    });
-
-    ch.on('broadcast', { event: 'market_order_new' }, ({ payload }) => {
-      if (!payload || payload.originTab === tabInstanceId) return;
-      const order = sanitizeOrder(payload.order);
-      if (!order || state.tombstones.has(order.id)) return;
-      upsertOrder(order);
-      if (state.isOpen) refreshActiveViews();
-    });
-
-    ch.on('broadcast', { event: 'market_order_cancel' }, ({ payload }) => {
-      if (!payload || payload.originTab === tabInstanceId || !payload.orderId) return;
-      removeOrderLocal(String(payload.orderId), true);
-      if (state.isOpen) refreshActiveViews();
-    });
-
-    ch.on('broadcast', { event: 'market_trade_exec' }, ({ payload }) => {
-      if (!payload || payload.originTab === tabInstanceId || !payload.tradeId) return;
-      handleIncomingTrade(payload);
+      scheduleRealtimeRefresh();
     });
 
     ch.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         state.realtimeReady = true;
-        updateConnectionBadge();
-        broadcastEvent('market_sync_request', { requester: state.userId });
-      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+        if (state.dbStatus !== 'error') state.dbStatus = 'live';
+        updateStatusBadge();
+      } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         state.realtimeReady = false;
-        updateConnectionBadge();
+        updateStatusBadge();
       }
     });
 
     state.channel = ch;
+    fetchAllMarketRows(true);
   }
 
-  function handleIncomingTrade(payload) {
-    const tradeId = String(payload.tradeId || '');
-    const execPrice = roundGold(Number(payload.execPrice));
-    if (!tradeId || !(execPrice > 0)) return;
+  function sendOnlineDeliverySignal(buyerEmail, tradeId, execPrice, skinObj) {
+    if (!state.channel || !state.realtimeReady) return;
+    try {
+      state.channel.send({
+        type: 'broadcast',
+        event: 'so2_market_buyer_delivery',
+        payload: {
+          originTab: tabInstanceId,
+          buyerEmail: normEmail(buyerEmail),
+          tradeId,
+          execPrice,
+          skin: skinObj
+        }
+      });
+    } catch (_) {}
+  }
 
-    if (payload.listingId) {
-      removeListingLocal(String(payload.listingId), true);
+  // --- Торговые операции (атомарно через public.so2_market) ---
+  async function executeBuyListing(listingIdKey) {
+    if (!ensureTradingEmail()) return;
+    const sb = resolveSupabaseClient();
+    if (!sb) {
+      safeToast('Нет подключения к Supabase', 'info');
+      return;
+    }
+    const busyKey = `buy_${listingIdKey}`;
+    if (state.busyKeys.has(busyKey)) return;
+
+    const lot = state.rowsById.get(String(listingIdKey));
+    if (!lot || lot.type !== 'sell') {
+      safeToast('Лот уже продан или снят с продажи', 'info');
+      fetchAllMarketRows(true);
+      return;
+    }
+    if (lot.sellerEmail && lot.sellerEmail === state.email) {
+      safeToast('Нельзя купить свой лот — снимите его в «Мои продажи»', 'info');
+      return;
+    }
+    const bal = getGold();
+    if (bal < lot.price) {
+      safeToast(`Недостаточно голды! Нужно ${fmtGold(lot.price)} G`, 'info');
+      return;
     }
 
-    if (payload.orderId) {
-      const ord = state.orders.find((o) => o.id === payload.orderId);
-      if (ord) {
-        ord.qty = Math.max(0, ord.qty - 1);
-        if (ord.qty <= 0) {
-          removeOrderLocal(ord.id, true);
-        } else {
-          persistOrders();
+    state.busyKeys.add(busyKey);
+    refreshOrderBookListsOnly();
+
+    try {
+      // 1. Атомарно забираем/удаляем лот из таблицы so2_market (защита от двойной покупки)
+      const { data: claimed, error: delErr } = await sb
+        .from(TABLE_MARKET)
+        .delete()
+        .eq('id', lot.id)
+        .eq('type', 'sell')
+        .select()
+        .maybeSingle();
+
+      if (delErr) {
+        safeToast(`Ошибка покупки: ${delErr.message}`, 'info');
+        return;
+      }
+      if (!claimed) {
+        removeRowById(lot.id);
+        safeToast('Лот уже успел выкупить другой игрок', 'info');
+        refreshActiveViews();
+        return;
+      }
+
+      removeRowById(lot.id);
+
+      // 2. Списываем Gold у покупателя и выдаём скин на склад
+      setGold(getGold() - lot.price);
+      addSkinToInventory(Object.assign({}, lot, { execPrice: lot.price }));
+      recordLastPrice(lot.itemId, lot.stattrack, lot.price);
+      await syncOwnProfileState();
+
+      // 3. Начисляем продавцу в public.profiles сумму за вычетом 20% комиссии
+      const sellerNet = calcSellerNet(lot.price);
+      let creditNote = '';
+      if (lot.sellerEmail) {
+        const creditRes = await creditSellerInProfiles(lot.sellerEmail, sellerNet);
+        if (!creditRes.ok) {
+          creditNote = ' (выплата продавцу ожидает прав RLS profiles)';
         }
       }
-    }
 
-    const skinObj = payload.skin || {};
-    recordLastPrice(skinObj.itemId || payload.itemId, Boolean(skinObj.stattrack), execPrice);
-
-    resolveIdentity();
-    if (payload.sellerId === state.userId && payload.buyerId !== state.userId) {
-      if (markTradeProcessed(`sell_${tradeId}`)) {
-        const net = calcSellerNet(execPrice);
-        setGold(getGold() + net);
-        safeToast(`Продано: ${skinObj.name || 'Скин'} · +${fmtGold(net)} G (комиссия 20%)`, 'info');
-      }
-    } else if (payload.buyerId === state.userId && payload.sellerId !== state.userId) {
-      if (markTradeProcessed(`buy_${tradeId}`)) {
-        addSkinToInventory(Object.assign({}, skinObj, { execPrice }));
-        const refund = roundGold(Number(payload.buyerRefund) || 0);
-        if (refund > 0) setGold(getGold() + refund);
-        safeToast(`Куплено по запросу: ${skinObj.name || 'Скин'} (${fmtGold(execPrice)} G)`, 'info');
-      }
-    }
-
-    if (state.isOpen) refreshActiveViews();
-  }
-
-  function executeBuyListing(listingId) {
-    resolveIdentity();
-    const listing = state.listings.find((l) => l.id === listingId && !state.tombstones.has(l.id));
-    if (!listing) {
-      safeToast('Лот уже продан или снят с продажи', 'info');
+      safeToast(
+        `Куплено: ${lot.stattrack ? 'StatTrack™ ' : ''}${lot.name} за ${fmtGold(lot.price)} G${creditNote}`,
+        'info'
+      );
       refreshActiveViews();
-      return;
+    } catch (err) {
+      safeToast(`Сбой покупки: ${String(err && err.message || err)}`, 'info');
+    } finally {
+      state.busyKeys.delete(busyKey);
+      refreshActiveViews();
     }
-    if (listing.sellerId === state.userId) {
-      safeToast('Нельзя купить собственный лот — снимите его в «Мои продажи»', 'info');
-      return;
-    }
-    const bal = getGold();
-    if (bal < listing.price) {
-      safeToast(`Недостаточно голды! Нужно ${fmtGold(listing.price)} G`, 'info');
-      return;
-    }
-
-    const tradeId = genId('trd');
-    if (!markTradeProcessed(`buy_${tradeId}`)) return;
-
-    setGold(bal - listing.price);
-    addSkinToInventory(Object.assign({}, listing, { execPrice: listing.price }));
-    removeListingLocal(listing.id, true);
-    recordLastPrice(listing.itemId, listing.stattrack, listing.price);
-
-    broadcastEvent('market_trade_exec', {
-      tradeId,
-      kind: 'buy_listing',
-      listingId: listing.id,
-      orderId: '',
-      itemId: listing.itemId,
-      sellerId: listing.sellerId,
-      buyerId: state.userId,
-      execPrice: listing.price,
-      buyerRefund: 0,
-      skin: listing
-    });
-
-    safeToast(`Куплено: ${listing.stattrack ? 'StatTrack™ ' : ''}${listing.name} за ${fmtGold(listing.price)} G`, 'info');
-    refreshActiveViews();
   }
 
-  function executeOrderAutoMatch(order, listing) {
-    if (!order || !listing || order.qty <= 0 || listing.sellerId === state.userId) return false;
-    const tradeId = genId('trd');
-    if (!markTradeProcessed(`buy_${tradeId}`)) return false;
+  async function executePlaceBuyOrder(item, isST, priceRaw, qtyRaw) {
+    if (!ensureTradingEmail() || !item) return false;
+    const sb = resolveSupabaseClient();
+    if (!sb) {
+      safeToast('Нет подключения к Supabase', 'info');
+      return false;
+    }
 
-    const execPrice = listing.price;
-    const refund = roundGold(Math.max(0, order.price - execPrice));
-
-    removeListingLocal(listing.id, true);
-    order.qty -= 1;
-    if (order.qty <= 0) removeOrderLocal(order.id, true);
-    else persistOrders();
-
-    addSkinToInventory(Object.assign({}, listing, { execPrice }));
-    if (refund > 0) setGold(getGold() + refund);
-    recordLastPrice(listing.itemId, listing.stattrack, execPrice);
-
-    broadcastEvent('market_trade_exec', {
-      tradeId,
-      kind: 'order_match',
-      listingId: listing.id,
-      orderId: order.id,
-      itemId: listing.itemId,
-      sellerId: listing.sellerId,
-      buyerId: state.userId,
-      execPrice,
-      buyerRefund: refund,
-      skin: listing
-    });
-
-    safeToast(
-      `Запрос сработал! Куплен ${listing.name} за ${fmtGold(execPrice)} G${refund > 0 ? ` (возврат ${fmtGold(refund)} G)` : ''}`,
-      'info'
-    );
-    refreshActiveViews();
-    return true;
-  }
-
-  function placeBuyOrder(item, isST, priceRaw, qtyRaw) {
-    resolveIdentity();
     const price = roundGold(parsePrice(priceRaw));
     const qty = Math.floor(Number(qtyRaw));
-
-    if (!item) return false;
     if (!(price > 0) || price > MAX_PRICE) {
-      safeToast('Укажите корректную цену запроса', 'info');
+      safeToast('Введите корректную цену запроса', 'info');
       return false;
     }
-    if (!(qty >= 1 && qty <= 50)) {
-      safeToast('Количество должно быть от 1 до 50', 'info');
+    if (!(qty >= 1 && qty <= MAX_ORDER_QTY)) {
+      safeToast(`Количество должно быть от 1 до ${MAX_ORDER_QTY}`, 'info');
       return false;
     }
+
+    const busyKey = `order_${item.id}`;
+    if (state.busyKeys.has(busyKey)) return false;
+
     const totalFreeze = roundGold(price * qty);
-    const bal = getGold();
-    if (bal < totalFreeze) {
+    if (getGold() < totalFreeze) {
       safeToast(`Недостаточно голды! Для заморозки нужно ${fmtGold(totalFreeze)} G`, 'info');
       return false;
     }
 
-    // Freeze full order sum immediately
-    setGold(bal - totalFreeze);
+    state.busyKeys.add(busyKey);
+    let frozenRemaining = totalFreeze;
 
-    let remaining = qty;
-    let instantBought = 0;
-    let totalRefund = 0;
+    try {
+      // Замораживаем полную сумму на балансе
+      setGold(getGold() - totalFreeze);
 
-    // Instant match against lowest listings from other players where listing.price <= order.price
-    const candidates = getActiveListingsFor(item.id, isST).filter(
-      (l) => l.sellerId !== state.userId && l.price <= price
-    );
+      let remainingQty = qty;
+      let instantBought = 0;
+      let diffRefund = 0;
 
-    for (const listing of candidates) {
-      if (remaining <= 0) break;
-      const tradeId = genId('trd');
-      if (!markTradeProcessed(`buy_${tradeId}`)) continue;
-
-      const execPrice = listing.price;
-      const diffRefund = roundGold(Math.max(0, price - execPrice));
-
-      removeListingLocal(listing.id, true);
-      addSkinToInventory(Object.assign({}, listing, { execPrice }));
-      recordLastPrice(item.id, isST, execPrice);
-
-      broadcastEvent('market_trade_exec', {
-        tradeId,
-        kind: 'instant_buy_order',
-        listingId: listing.id,
-        orderId: '',
-        itemId: item.id,
-        sellerId: listing.sellerId,
-        buyerId: state.userId,
-        execPrice,
-        buyerRefund: 0,
-        skin: listing
-      });
-
-      totalRefund = roundGold(totalRefund + diffRefund);
-      instantBought += 1;
-      remaining -= 1;
-    }
-
-    if (totalRefund > 0) {
-      setGold(getGold() + totalRefund);
-    }
-
-    if (remaining > 0) {
-      const order = {
-        id: genId('ord'),
-        itemId: item.id,
-        name: item.name,
-        rarity: item.rarity,
-        collection: item.collection,
-        filterType: item.filterType,
-        stattrack: Boolean(isST),
-        price,
-        qty: remaining,
-        buyerId: state.userId,
-        buyerNick: state.nick,
-        ts: Date.now()
-      };
-      upsertOrder(order);
-      broadcastEvent('market_order_new', { order });
-    }
-
-    if (instantBought > 0 && remaining > 0) {
-      safeToast(
-        `Мгновенно куплено: ${instantBought} шт. (возврат ${fmtGold(totalRefund)} G), ещё ${remaining} шт. в «Мои запросы»`,
-        'info'
+      // Проверяем, есть ли в базе so2_market подходящие лоты по цене <= цены запроса
+      const candidates = getActiveListingsFor(item.id, item.name, isST).filter(
+        (l) => l.sellerEmail !== state.email && l.price <= price
       );
-    } else if (instantBought > 0) {
-      safeToast(
-        `Мгновенная покупка: ${instantBought} шт. за ${fmtGold(price * instantBought - totalRefund)} G!`,
-        'info'
-      );
-    } else {
-      safeToast(
-        `Запрос выставлен: ${remaining}× ${item.name} по ${fmtGold(price)} G (заморожено ${fmtGold(price * remaining)} G)`,
-        'info'
-      );
-    }
 
-    refreshActiveViews();
-    return true;
+      for (const lot of candidates) {
+        if (remainingQty <= 0) break;
+        const { data: claimed, error: delErr } = await sb
+          .from(TABLE_MARKET)
+          .delete()
+          .eq('id', lot.id)
+          .eq('type', 'sell')
+          .select()
+          .maybeSingle();
+
+        if (delErr || !claimed) {
+          if (!delErr && !claimed) removeRowById(lot.id);
+          continue;
+        }
+
+        removeRowById(lot.id);
+        addSkinToInventory(Object.assign({}, lot, { execPrice: lot.price }));
+        recordLastPrice(item.id, isST, lot.price);
+
+        const net = calcSellerNet(lot.price);
+        if (lot.sellerEmail) {
+          await creditSellerInProfiles(lot.sellerEmail, net);
+        }
+
+        const refundOne = roundGold(Math.max(0, price - lot.price));
+        diffRefund = roundGold(diffRefund + refundOne);
+        frozenRemaining = roundGold(Math.max(0, frozenRemaining - price));
+        remainingQty -= 1;
+        instantBought += 1;
+      }
+
+      if (diffRefund > 0) {
+        setGold(getGold() + diffRefund);
+      }
+
+      // Создаём ордер type: 'buy' в public.so2_market на оставшееся количество
+      if (remainingQty > 0) {
+        const orderPayload = {
+          type: 'buy',
+          item_id: item.id,
+          item_name: item.name,
+          price,
+          quantity: remainingQty,
+          stattrack: Boolean(isST),
+          pattern: 0,
+          pattern_name: 'Any',
+          kills: 0,
+          rarity: item.rarity,
+          collection: item.collection,
+          filter_type: item.filterType,
+          buyer_email: state.email,
+          buyer_nick: state.nick
+        };
+
+        const ins = await insertMarketRowAdaptive(orderPayload, state.email);
+        if (ins.error || !ins.data) {
+          // Откат замороженной суммы за несозданные ордера
+          setGold(getGold() + frozenRemaining);
+          await syncOwnProfileState();
+          safeToast(`Не удалось создать запрос: ${ins.error ? ins.error.message : 'ошибка БД'}`, 'info');
+          return false;
+        }
+
+        upsertRawRow(ins.data);
+
+        // Если в таблице нет колонки quantity/qty — дописываем оставшиеся ордера по 1 шт.
+        if (ins.missingQtyColumn && remainingQty > 1) {
+          for (let extra = 1; extra < remainingQty; extra++) {
+            const extraIns = await insertMarketRowAdaptive(Object.assign({}, orderPayload, { quantity: 1 }), state.email);
+            if (extraIns.data) upsertRawRow(extraIns.data);
+            else setGold(getGold() + price);
+          }
+        }
+      }
+
+      await syncOwnProfileState();
+
+      if (instantBought > 0 && remainingQty > 0) {
+        safeToast(
+          `Мгновенно куплено: ${instantBought} шт.${diffRefund > 0 ? ` (возврат ${fmtGold(diffRefund)} G)` : ''}, ещё ${remainingQty} шт. в «Мои запросы»`,
+          'info'
+        );
+      } else if (instantBought > 0) {
+        safeToast(
+          `Мгновенная покупка: ${instantBought} шт. по запросу!${diffRefund > 0 ? ` Возврат разницы: ${fmtGold(diffRefund)} G` : ''}`,
+          'info'
+        );
+      } else {
+        safeToast(
+          `Запрос добавлен в базу: ${remainingQty}× ${item.name} по ${fmtGold(price)} G (заморожено ${fmtGold(price * remainingQty)} G)`,
+          'info'
+        );
+      }
+
+      refreshActiveViews();
+      return true;
+    } catch (err) {
+      if (frozenRemaining > 0) setGold(getGold() + frozenRemaining);
+      safeToast(`Ошибка создания запроса: ${String(err && err.message || err)}`, 'info');
+      return false;
+    } finally {
+      state.busyKeys.delete(busyKey);
+      refreshActiveViews();
+    }
   }
 
-  function listOrSellSkin(invEntry, priceRaw) {
-    resolveIdentity();
+  async function executeListOrSellSkin(invEntry, priceRaw) {
+    if (!ensureTradingEmail() || !invEntry) return false;
+    const sb = resolveSupabaseClient();
+    if (!sb) {
+      safeToast('Нет подключения к Supabase', 'info');
+      return false;
+    }
+
     const price = roundGold(parsePrice(priceRaw));
-    if (!invEntry) {
-      safeToast('Выберите скин со склада', 'info');
-      return false;
-    }
     if (!(price > 0) || price > MAX_PRICE) {
-      safeToast('Укажите корректную цену продажи', 'info');
+      safeToast('Введите корректную цену продажи', 'info');
       return false;
     }
 
-    const removed = removeInventoryEntry(invEntry);
-    if (!removed) {
-      safeToast('Скин не найден на складе', 'info');
-      return false;
-    }
+    const busyKey = `sell_${invEntry.uid}`;
+    if (state.busyKeys.has(busyKey)) return false;
+    state.busyKeys.add(busyKey);
 
-    // Check highest resting buy order from another player where order.price >= sellPrice
-    const matchingOrders = getActiveOrdersFor(invEntry.itemId, invEntry.stattrack).filter(
-      (o) => o.buyerId !== state.userId && o.price >= price && o.qty > 0
-    );
+    try {
+      // 1. Проверяем в so2_market встречные buy-ордера с ценой >= цены продажи
+      const matchingOrders = getActiveOrdersFor(invEntry.itemId, invEntry.name, invEntry.stattrack).filter(
+        (o) => o.buyerEmail !== state.email && o.price >= price && o.qty > 0
+      );
 
-    if (matchingOrders.length > 0) {
-      const topOrder = matchingOrders[0];
-      const execPrice = topOrder.price;
-      const net = calcSellerNet(execPrice);
-      const tradeId = genId('trd');
-      markTradeProcessed(`sell_${tradeId}`);
+      for (const order of matchingOrders) {
+        let claimed = false;
+        if (order.qty <= 1) {
+          const { data, error } = await sb
+            .from(TABLE_MARKET)
+            .delete()
+            .eq('id', order.id)
+            .eq('type', 'buy')
+            .select()
+            .maybeSingle();
+          if (!error && data) {
+            claimed = true;
+            removeRowById(order.id);
+          }
+        } else {
+          const qCol = order.qtyCol || getQtyColName();
+          const { data, error } = await sb
+            .from(TABLE_MARKET)
+            .update({ [qCol]: order.qty - 1 })
+            .eq('id', order.id)
+            .eq('type', 'buy')
+            .eq(qCol, order.qty)
+            .select()
+            .maybeSingle();
+          if (!error && data) {
+            claimed = true;
+            upsertRawRow(data);
+          }
+        }
 
-      topOrder.qty -= 1;
-      if (topOrder.qty <= 0) removeOrderLocal(topOrder.id, true);
-      else persistOrders();
+        if (!claimed) continue;
 
-      setGold(getGold() + net);
-      recordLastPrice(invEntry.itemId, invEntry.stattrack, execPrice);
+        // Забираем скин со склада продавца
+        const removed = removeInventoryEntry(invEntry);
+        if (!removed) {
+          safeToast('Скин не найден на складе', 'info');
+          return false;
+        }
 
-      const soldSkin = {
-        itemId: invEntry.itemId,
-        name: invEntry.name,
+        const execPrice = order.price;
+        const net = calcSellerNet(execPrice);
+        const tradeId = genId('trd');
+
+        // Начисляем продавцу сумму за вычетом 20% комиссии
+        setGold(getGold() + net);
+        recordLastPrice(invEntry.itemId, invEntry.stattrack, execPrice);
+        await syncOwnProfileState();
+
+        // Доставляем скин покупателю в public.profiles + broadcast на случай если он онлайн
+        const skinPayload = buildInventorySkinObject(Object.assign({}, invEntry, { execPrice }));
+        if (order.buyerEmail) {
+          await deliverSkinToBuyerInProfiles(order.buyerEmail, skinPayload);
+          sendOnlineDeliverySignal(order.buyerEmail, tradeId, execPrice, skinPayload);
+        }
+
+        safeToast(
+          `Мгновенная продажа по запросу (${fmtGold(execPrice)} G)! Вы получили: +${fmtGold(net)} G (комиссия 20%)`,
+          'info'
+        );
+        refreshActiveViews();
+        return true;
+      }
+
+      // 2. Если встречных запросов нет — публикуем новый лот type: 'sell' в public.so2_market
+      const sellPayload = {
+        type: 'sell',
+        item_id: invEntry.itemId,
+        item_name: invEntry.name,
+        price,
+        quantity: 1,
+        stattrack: Boolean(invEntry.stattrack),
+        pattern: invEntry.pattern,
+        pattern_name: invEntry.patternName,
+        kills: invEntry.kills,
         rarity: invEntry.rarity,
         collection: invEntry.collection,
-        filterType: invEntry.filterType,
-        stattrack: invEntry.stattrack,
-        kills: invEntry.kills,
-        pattern: invEntry.pattern,
-        patternName: invEntry.patternName,
-        price: execPrice
+        filter_type: invEntry.filterType,
+        seller_email: state.email,
+        seller_nick: state.nick
       };
 
-      broadcastEvent('market_trade_exec', {
-        tradeId,
-        kind: 'sell_to_order',
-        listingId: '',
-        orderId: topOrder.id,
-        itemId: invEntry.itemId,
-        sellerId: state.userId,
-        buyerId: topOrder.buyerId,
-        execPrice,
-        buyerRefund: 0,
-        skin: soldSkin
-      });
+      const ins = await insertMarketRowAdaptive(sellPayload, state.email);
+      if (ins.error || !ins.data) {
+        safeToast(`Не удалось выставить лот: ${ins.error ? ins.error.message : 'ошибка БД'}`, 'info');
+        return false;
+      }
+
+      const removed = removeInventoryEntry(invEntry);
+      if (!removed) {
+        // Откат лота, если скин исчез из инвентаря во время запроса
+        await sb.from(TABLE_MARKET).delete().eq('id', ins.data.id);
+        safeToast('Скин не найден на складе — лот отменён', 'info');
+        return false;
+      }
+
+      upsertRawRow(ins.data);
+      await syncOwnProfileState();
 
       safeToast(
-        `Скин продан по запросу за ${fmtGold(execPrice)} G! Зачислено: +${fmtGold(net)} G (комиссия 20%)`,
+        `Лот выставлен за ${fmtGold(price)} G · Вы получите: ${fmtGold(calcSellerNet(price))} G (комиссия 20%)`,
         'info'
       );
       refreshActiveViews();
       return true;
+    } catch (err) {
+      safeToast(`Ошибка продажи: ${String(err && err.message || err)}`, 'info');
+      return false;
+    } finally {
+      state.busyKeys.delete(busyKey);
+      refreshActiveViews();
+    }
+  }
+
+  async function executeCancelListing(listingIdKey) {
+    if (!ensureTradingEmail()) return;
+    const sb = resolveSupabaseClient();
+    if (!sb) return;
+    const busyKey = `cancel_sell_${listingIdKey}`;
+    if (state.busyKeys.has(busyKey)) return;
+
+    const lot = state.rowsById.get(String(listingIdKey));
+    if (!lot || lot.type !== 'sell') {
+      fetchAllMarketRows(true);
+      return;
     }
 
-    const listing = {
-      id: genId('lst'),
-      itemId: invEntry.itemId,
-      name: invEntry.name,
-      rarity: invEntry.rarity,
-      collection: invEntry.collection,
-      filterType: invEntry.filterType,
-      stattrack: invEntry.stattrack,
-      kills: invEntry.kills,
-      pattern: invEntry.pattern,
-      patternName: invEntry.patternName,
-      price,
-      sellerId: state.userId,
-      sellerNick: state.nick,
-      ts: Date.now()
-    };
+    state.busyKeys.add(busyKey);
+    try {
+      const { data: deleted, error } = await sb
+        .from(TABLE_MARKET)
+        .delete()
+        .eq('id', lot.id)
+        .eq('type', 'sell')
+        .select()
+        .maybeSingle();
 
-    upsertListing(listing);
-    broadcastEvent('market_listing_new', { listing });
-    safeToast(
-      `Лот выставлен за ${fmtGold(price)} G · Вы получите: ${fmtGold(calcSellerNet(price))} G (комиссия 20%)`,
-      'info'
-    );
-    refreshActiveViews();
-    return true;
+      if (error) {
+        safeToast(`Не удалось снять лот: ${error.message}`, 'info');
+        return;
+      }
+      if (!deleted) {
+        removeRowById(lot.id);
+        safeToast('Лот уже продан или снят', 'info');
+        refreshActiveViews();
+        return;
+      }
+
+      removeRowById(lot.id);
+      addSkinToInventory(lot);
+      await syncOwnProfileState();
+      safeToast(`Скин ${lot.name} снят с продажи и возвращён на склад`, 'info');
+      refreshActiveViews();
+    } catch (err) {
+      safeToast(`Ошибка снятия лота: ${String(err && err.message || err)}`, 'info');
+    } finally {
+      state.busyKeys.delete(busyKey);
+      refreshActiveViews();
+    }
   }
 
-  function cancelMyListing(listingId) {
-    resolveIdentity();
-    const listing = state.listings.find((l) => l.id === listingId && l.sellerId === state.userId);
-    if (!listing) return;
-    removeListingLocal(listing.id, true);
-    addSkinToInventory(listing);
-    broadcastEvent('market_listing_cancel', { listingId: listing.id });
-    safeToast(`Скин ${listing.name} снят с продажи и возвращён на склад`, 'info');
-    refreshActiveViews();
+  async function executeCancelOrder(orderIdKey) {
+    if (!ensureTradingEmail()) return;
+    const sb = resolveSupabaseClient();
+    if (!sb) return;
+    const busyKey = `cancel_buy_${orderIdKey}`;
+    if (state.busyKeys.has(busyKey)) return;
+
+    const ord = state.rowsById.get(String(orderIdKey));
+    if (!ord || ord.type !== 'buy') {
+      fetchAllMarketRows(true);
+      return;
+    }
+
+    state.busyKeys.add(busyKey);
+    try {
+      const { data: deleted, error } = await sb
+        .from(TABLE_MARKET)
+        .delete()
+        .eq('id', ord.id)
+        .eq('type', 'buy')
+        .select()
+        .maybeSingle();
+
+      if (error) {
+        safeToast(`Не удалось отменить запрос: ${error.message}`, 'info');
+        return;
+      }
+      if (!deleted) {
+        removeRowById(ord.id);
+        safeToast('Запрос уже исполнен или отменён', 'info');
+        refreshActiveViews();
+        return;
+      }
+
+      const normDel = normalizeMarketRow(deleted) || ord;
+      const refund = roundGold(normDel.price * normDel.qty);
+      removeRowById(ord.id);
+      setGold(getGold() + refund);
+      await syncOwnProfileState();
+      safeToast(`Запрос отменён · Возвращено ${fmtGold(refund)} G`, 'info');
+      refreshActiveViews();
+    } catch (err) {
+      safeToast(`Ошибка отмены запроса: ${String(err && err.message || err)}`, 'info');
+    } finally {
+      state.busyKeys.delete(busyKey);
+      refreshActiveViews();
+    }
   }
 
-  function cancelMyOrder(orderId) {
-    resolveIdentity();
-    const order = state.orders.find((o) => o.id === orderId && o.buyerId === state.userId);
-    if (!order) return;
-    const refund = roundGold(order.price * order.qty);
-    removeOrderLocal(order.id, true);
-    setGold(getGold() + refund);
-    broadcastEvent('market_order_cancel', { orderId: order.id });
-    safeToast(`Запрос отменён · Возвращено ${fmtGold(refund)} G`, 'info');
-    refreshActiveViews();
-  }
-
+  // --- Стили UI (изолированы от переопределений module14.js) ---
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) return;
     const style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = `
       #${OPEN_BTN_ID} {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
-        margin-left: 8px;
-        border-radius: 9px;
-        border: 1px solid rgba(251, 191, 36, 0.48) !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        padding: 6px 12px !important;
+        margin-left: 8px !important;
+        border-radius: 9px !important;
+        border: 1px solid rgba(251, 191, 36, 0.5) !important;
         background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%) !important;
         color: #fbbf24 !important;
-        font-size: 13px;
-        font-weight: 800;
-        cursor: pointer;
-        white-space: nowrap;
+        font-size: 13px !important;
+        font-weight: 800 !important;
+        cursor: pointer !important;
+        white-space: nowrap !important;
       }
       #${OVERLAY_ID} {
         display: none;
-        position: fixed;
-        inset: 0;
-        z-index: 9400;
-        background: rgba(7, 11, 20, 0.94);
-        color: #f8fafc;
-        flex-direction: column;
-        overflow: hidden;
-        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-        box-sizing: border-box;
+        position: fixed !important;
+        inset: 0 !important;
+        z-index: 9400 !important;
+        background: rgba(7, 11, 20, 0.96) !important;
+        color: #f8fafc !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+        box-sizing: border-box !important;
       }
       #${OVERLAY_ID}.is-open { display: flex !important; }
       #${OVERLAY_ID} *, #${DIALOG_ID} *, #${PICKER_ID} * { box-sizing: border-box; }
@@ -1297,19 +1861,22 @@
         font-weight: 900;
         letter-spacing: 0.03em;
         color: #f8fafc;
+        flex-wrap: wrap;
       }
       .m20-live-pill {
         font-size: 11px;
         font-weight: 700;
-        padding: 3px 8px;
+        padding: 3px 9px;
         border-radius: 999px;
-        border: 1px solid rgba(253, 224, 71, 0.35);
-        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background: rgba(15, 23, 42, 0.92);
+        color: #cbd5e1;
       }
       .m20-top-right {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
+        flex-wrap: wrap;
       }
       .m20-bal-pill {
         padding: 6px 12px;
@@ -1321,7 +1888,7 @@
         font-size: 13px;
         font-variant-numeric: tabular-nums;
       }
-      .m20-close-btn {
+      .m20-close-btn, .m20-refresh-btn {
         padding: 6px 12px !important;
         border-radius: 8px !important;
         border: 1px solid rgba(148, 163, 184, 0.3) !important;
@@ -1329,7 +1896,7 @@
         color: #f8fafc !important;
         font-size: 13px !important;
         font-weight: 700 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
 
       .m20-tabsbar {
@@ -1342,9 +1909,9 @@
         overflow-x: auto;
       }
       .m20-tab {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
         padding: 8px 14px !important;
         border-radius: 8px !important;
         border: 1px solid rgba(148, 163, 184, 0.22) !important;
@@ -1352,8 +1919,8 @@
         color: #cbd5e1 !important;
         font-size: 13px !important;
         font-weight: 700 !important;
-        cursor: pointer;
-        white-space: nowrap;
+        cursor: pointer !important;
+        white-space: nowrap !important;
       }
       .m20-tab.is-active {
         background: linear-gradient(180deg, #273756 0%, #17233b 100%) !important;
@@ -1373,8 +1940,8 @@
         justify-content: center;
       }
       .m20-filter-toggle {
-        display: none;
-        margin-left: auto;
+        display: none !important;
+        margin-left: auto !important;
         padding: 8px 12px !important;
         border-radius: 8px !important;
         border: 1px solid rgba(251, 191, 36, 0.4) !important;
@@ -1382,7 +1949,7 @@
         color: #fbbf24 !important;
         font-size: 12px !important;
         font-weight: 700 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
 
       .m20-workspace {
@@ -1412,7 +1979,7 @@
         margin-bottom: 5px;
       }
       .m20-input, .m20-select {
-        width: 100%;
+        width: 100% !important;
         padding: 8px 10px !important;
         border-radius: 8px !important;
         border: 1px solid rgba(148, 163, 184, 0.24) !important;
@@ -1433,8 +2000,8 @@
         color: #cbd5e1 !important;
         font-size: 11px !important;
         font-weight: 700 !important;
-        cursor: pointer;
-        text-align: center;
+        cursor: pointer !important;
+        text-align: center !important;
       }
       .m20-chip.is-active {
         border-color: #fbbf24 !important;
@@ -1463,7 +2030,7 @@
         color: #cbd5e1 !important;
         font-size: 12px !important;
         font-weight: 700 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
 
       .m20-main {
@@ -1471,6 +2038,16 @@
         min-width: 0;
         overflow-y: auto;
         padding: 14px 18px 28px;
+      }
+      .m20-err-banner {
+        margin-bottom: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: rgba(185, 28, 28, 0.22);
+        border: 1px solid rgba(248, 113, 113, 0.55);
+        color: #fecaca;
+        font-size: 12px;
+        line-height: 1.4;
       }
       .m20-grid-meta {
         display: flex;
@@ -1531,14 +2108,14 @@
         right: 6px;
         padding: 2px 6px;
         border-radius: 999px;
-        background: rgba(15, 23, 42, 0.85);
+        background: rgba(15, 23, 42, 0.88);
         border: 1px solid rgba(148, 163, 184, 0.26);
         color: #cbd5e1;
         font-size: 10px;
         font-weight: 700;
       }
       .m20-offers-tag.has-lots {
-        border-color: rgba(74, 222, 128, 0.5);
+        border-color: rgba(74, 222, 128, 0.55);
         color: #4ade80;
       }
       .m20-tile-info {
@@ -1637,7 +2214,7 @@
         color: #111827 !important;
         font-size: 13px !important;
         font-weight: 800 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
       .m20-btn-buy {
         padding: 6px 12px !important;
@@ -1647,7 +2224,7 @@
         color: #ecfdf5 !important;
         font-size: 12px !important;
         font-weight: 800 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
       .m20-btn-order {
         padding: 8px 14px !important;
@@ -1657,7 +2234,7 @@
         color: #eff6ff !important;
         font-size: 13px !important;
         font-weight: 800 !important;
-        cursor: pointer;
+        cursor: pointer !important;
       }
       .m20-btn-danger {
         padding: 6px 12px !important;
@@ -1667,29 +2244,32 @@
         color: #fef2f2 !important;
         font-size: 12px !important;
         font-weight: 800 !important;
-        cursor: pointer;
+        cursor: pointer !important;
+      }
+      .m20-btn-buy:disabled, .m20-btn-order:disabled, .m20-btn-primary:disabled, .m20-btn-danger:disabled {
+        opacity: 0.55 !important;
+        cursor: not-allowed !important;
       }
 
-      /* Order Book & Inventory Picker Modals */
       #${DIALOG_ID}, #${PICKER_ID} {
         display: none;
-        position: fixed;
-        inset: 0;
-        z-index: 9460;
-        background: rgba(4, 7, 14, 0.78);
-        align-items: center;
-        justify-content: center;
-        padding: 12px;
+        position: fixed !important;
+        inset: 0 !important;
+        z-index: 9460 !important;
+        background: rgba(4, 7, 14, 0.8) !important;
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 12px !important;
       }
       #${DIALOG_ID}.is-open, #${PICKER_ID}.is-open { display: flex !important; }
       .m20-sheet {
-        width: 680px;
+        width: 700px;
         max-width: 100%;
         max-height: 90vh;
         background: linear-gradient(180deg, #141e33 0%, #0d1424 100%);
         border: 1px solid rgba(251, 191, 36, 0.35);
         border-radius: 12px;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -1755,6 +2335,7 @@
         display: flex;
         gap: 8px;
         flex-wrap: wrap;
+        align-items: center;
       }
       .m20-form-box {
         padding: 12px;
@@ -1820,7 +2401,7 @@
       }
 
       @media (max-width: 860px) {
-        .m20-filter-toggle { display: inline-flex; align-items: center; gap: 5px; }
+        .m20-filter-toggle { display: inline-flex !important; align-items: center !important; gap: 5px !important; }
         .m20-workspace { flex-direction: column; }
         .m20-filters {
           display: none;
@@ -1841,6 +2422,7 @@
     document.head.appendChild(style);
   }
 
+  // --- Построение DOM и привязка событий ---
   function buildMarketDOM() {
     if (document.getElementById(OVERLAY_ID)) return;
     injectStyles();
@@ -1849,16 +2431,17 @@
     overlay.id = OVERLAY_ID;
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', 'Торговая площадка STANDOFF YOU');
+    overlay.setAttribute('aria-label', 'Глобальный рынок STANDOFF YOU');
 
     overlay.innerHTML = `
       <div class="m20-topbar">
         <div class="m20-brand">
           <span>📈 ТОРГОВАЯ ПЛОЩАДКА · SO2</span>
-          <span id="sy-m20-live-badge" class="m20-live-pill">🟡 Локально</span>
+          <span id="sy-m20-live-badge" class="m20-live-pill">⏳ Подключение...</span>
         </div>
         <div class="m20-top-right">
           <div class="m20-bal-pill">💰 <span id="sy-m20-balance-val">0 G</span></div>
+          <button type="button" id="sy-m20-refresh-btn" class="m20-refresh-btn" title="Обновить базу so2_market">↻</button>
           <button type="button" id="sy-m20-close-btn" class="m20-close-btn">✕ Закрыть</button>
         </div>
       </div>
@@ -1902,7 +2485,7 @@
           <div>
             <label class="m20-f-label" for="sy-m20-sort">Сортировка</label>
             <select id="sy-m20-sort" class="m20-select">
-              <option value="popular">По умолчанию / лоты</option>
+              <option value="popular">Сначала с лотами</option>
               <option value="price_asc">Сначала дешёвые</option>
               <option value="price_desc">Сначала дорогие</option>
               <option value="lots_desc">Больше предложений</option>
@@ -1944,14 +2527,16 @@
       if (s.collection) cols.add(s.collection);
     }
     const sorted = Array.from(cols).sort((a, b) => a.localeCompare(b));
-    const current = state.collectionFilter;
     sel.innerHTML =
       '<option value="all">Все коллекции</option>' +
-      sorted.map((c) => `<option value="${esc(c)}"${c === current ? ' selected' : ''}>${esc(c)}</option>`).join('');
+      sorted.map((c) => `<option value="${esc(c)}"${c === state.collectionFilter ? ' selected' : ''}>${esc(c)}</option>`).join('');
   }
 
   function bindMarketEvents(overlay, dialog, picker) {
     overlay.querySelector('#sy-m20-close-btn').addEventListener('click', closeMarket);
+    overlay.querySelector('#sy-m20-refresh-btn').addEventListener('click', () => {
+      fetchAllMarketRows(false);
+    });
 
     overlay.querySelector('#sy-m20-filter-toggle').addEventListener('click', () => {
       state.filtersOpenMobile = !state.filtersOpenMobile;
@@ -1961,9 +2546,7 @@
     overlay.querySelectorAll('[data-m20-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.activeTab = btn.getAttribute('data-m20-tab') || 'market';
-        overlay.querySelectorAll('[data-m20-tab]').forEach((b) => {
-          b.classList.toggle('is-active', b === btn);
-        });
+        overlay.querySelectorAll('[data-m20-tab]').forEach((b) => b.classList.toggle('is-active', b === btn));
         const fPanel = overlay.querySelector('#sy-m20-filters');
         if (fPanel) {
           fPanel.style.visibility = state.activeTab === 'market' ? 'visible' : 'hidden';
@@ -1972,6 +2555,7 @@
             fPanel.classList.remove('is-mobile-open');
           }
         }
+        fetchAllMarketRows(true);
         refreshActiveViews();
       });
     });
@@ -2046,9 +2630,33 @@
     });
   }
 
+  function updateStatusBadge() {
+    const badge = document.getElementById('sy-m20-live-badge');
+    if (!badge) return;
+    if (state.dbStatus === 'error') {
+      badge.textContent = '🔴 Ошибка БД';
+      badge.style.color = '#f87171';
+      badge.style.borderColor = 'rgba(248,113,113,0.45)';
+    } else if (state.dbStatus === 'loading') {
+      badge.textContent = '⏳ Синхронизация...';
+      badge.style.color = '#fde047';
+      badge.style.borderColor = 'rgba(253,224,71,0.4)';
+    } else if (state.realtimeReady) {
+      badge.textContent = '🟢 Supabase Live';
+      badge.style.color = '#4ade80';
+      badge.style.borderColor = 'rgba(74,222,128,0.45)';
+    } else {
+      badge.textContent = '🟡 БД подключена';
+      badge.style.color = '#fbbf24';
+      badge.style.borderColor = 'rgba(251,191,36,0.4)';
+    }
+  }
+
   function updateTabCounts() {
-    const myOrders = state.orders.filter((o) => o.buyerId === state.userId && o.qty > 0).length;
-    const mySales = state.listings.filter((l) => l.sellerId === state.userId).length;
+    const myEmail = state.email;
+    const myOrders = myEmail ? state.orders.filter((o) => o.buyerEmail === myEmail).length : 0;
+    const mySales = myEmail ? state.listings.filter((l) => l.sellerEmail === myEmail).length : 0;
+
     const eo = document.getElementById('sy-m20-cnt-orders');
     const es = document.getElementById('sy-m20-cnt-sales');
     if (eo) eo.textContent = String(myOrders);
@@ -2058,13 +2666,20 @@
     if (balEl) balEl.textContent = `${fmtGold(getGold())} G`;
   }
 
+  function renderErrorBannerHtml() {
+    if (state.dbStatus !== 'error' || !state.dbError) return '';
+    return `<div class="m20-err-banner"><b>⚠️ Не удалось подключиться к таблице public.${TABLE_MARKET}:</b> ${esc(state.dbError)}</div>`;
+  }
+
+  // --- Рендер вкладки «Рынок» ---
   function renderMarketGrid() {
     const main = document.getElementById('sy-m20-main');
     if (!main || state.activeTab !== 'market') return;
 
-    const statsMap = getItemStatsMap();
-    const q = state.search;
+    const { mapById, mapByName } = getItemStatsMap();
+    const getStat = (item) => mapById.get(item.id) || mapByName.get(norm(item.name)) || { minPrice: Infinity, count: 0 };
 
+    const q = state.search;
     let filtered = state.catalog.filter((item) => {
       if (state.typeFilter !== 'all' && item.filterType !== state.typeFilter) return false;
       if (state.rarityFilter !== 'all' && item.rarity !== state.rarityFilter) return false;
@@ -2076,8 +2691,8 @@
 
     filtered = filtered.slice();
     filtered.sort((a, b) => {
-      const sa = statsMap.get(a.id) || { minPrice: Infinity, count: 0 };
-      const sb = statsMap.get(b.id) || { minPrice: Infinity, count: 0 };
+      const sa = getStat(a);
+      const sb = getStat(b);
       if (state.sortBy === 'lots_desc') {
         return sb.count - sa.count || b.rarityOrder - a.rarityOrder || a.price - b.price;
       }
@@ -2091,39 +2706,39 @@
         const pb = sb.count > 0 ? sb.minPrice : state.stattrackOnly ? b.stattrackPrice : b.price;
         return pb - pa;
       }
-      // Popular: live lots first, then rarity desc
       if ((sa.count > 0) !== (sb.count > 0)) return sb.count - sa.count;
       return b.rarityOrder - a.rarityOrder || b.price - a.price;
     });
 
     const visibleCount = Math.min(filtered.length, state.page * PAGE_SIZE);
     const slice = filtered.slice(0, visibleCount);
-    const totalLots = state.listings.filter((l) => !state.tombstones.has(l.id)).length;
 
-    let html = `
+    let html = renderErrorBannerHtml();
+    html += `
       <div class="m20-grid-meta">
-        <span>Найдено предметов: <b style="color:#f8fafc">${filtered.length}</b> · Активных лотов: <b style="color:#4ade80">${totalLots}</b></span>
+        <span>Предметов: <b style="color:#f8fafc">${filtered.length}</b> · Живых лотов в БД: <b style="color:#4ade80">${state.listings.length}</b> · Запросов: <b style="color:#60a5fa">${state.orders.length}</b></span>
         <span>Комиссия рынка: <b style="color:#fbbf24">20%</b></span>
       </div>
     `;
 
     if (!slice.length) {
-      html += '<div class="m20-empty">Предметы не найдены. Попробуйте сбросить фильтры.</div>';
+      html += '<div class="m20-empty">По выбранным фильтрам скины не найдены.</div>';
       main.innerHTML = html;
       return;
     }
 
     html += '<div class="m20-grid">';
     for (const item of slice) {
-      const st = statsMap.get(item.id);
-      const count = st ? st.count : 0;
+      const st = getStat(item);
+      const count = st.count;
       const refPrice = state.stattrackOnly ? item.stattrackPrice : item.price;
       const minText = count > 0 ? `от ${fmtGold(st.minPrice)} G` : 'Нет лотов';
+
       html += `
         <div class="m20-tile" data-m20-open-item="${esc(item.id)}" style="--rc:${esc(item.color)}">
           <div class="m20-art-wrap">
             ${state.stattrackOnly ? '<span class="m20-st-tag">ST™</span>' : ''}
-            <span class="m20-offers-tag${count > 0 ? ' has-lots' : ''}">${count} шт.</span>
+            <span class="m20-offers-tag${count > 0 ? ' has-lots' : ''}">${count} лот.</span>
             ${renderItemArt(item)}
           </div>
           <div class="m20-tile-info">
@@ -2166,27 +2781,32 @@
     }
   }
 
+  // --- Рендер вкладки «Мои запросы» ---
   function renderMyOrders() {
     const main = document.getElementById('sy-m20-main');
     if (!main || state.activeTab !== 'orders') return;
 
-    const myOrders = state.orders
-      .filter((o) => o.buyerId === state.userId && o.qty > 0 && !state.tombstones.has(o.id))
-      .sort((a, b) => b.ts - a.ts);
-
+    const myOrders = state.email ? state.orders.filter((o) => o.buyerEmail === state.email) : [];
     const frozenSum = myOrders.reduce((acc, o) => acc + o.price * o.qty, 0);
 
-    let html = `
+    let html = renderErrorBannerHtml();
+    html += `
       <div class="m20-table-head">
         <div>
-          <div style="font-size:15px;font-weight:900">📥 Мои запросы на покупку</div>
+          <div style="font-size:15px;font-weight:900">📥 Мои запросы на покупку (so2_market)</div>
           <div style="font-size:12px;color:#94a3b8;margin-top:2px">Заморожено: <b style="color:#fbbf24">${fmtGold(frozenSum)} G</b></div>
         </div>
       </div>
     `;
 
+    if (!state.email) {
+      html += '<div class="m20-empty">Войдите в аккаунт (email), чтобы видеть свои запросы на глобальном рынке.</div>';
+      main.innerHTML = html;
+      return;
+    }
+
     if (!myOrders.length) {
-      html += '<div class="m20-empty">Активных запросов нет. Откройте любой скин на вкладке «Рынок» и нажмите «Заказать».</div>';
+      html += '<div class="m20-empty">У вас нет активных запросов на покупку в базе so2_market.</div>';
       main.innerHTML = html;
       return;
     }
@@ -2194,19 +2814,20 @@
     html += '<div class="m20-list">';
     for (const o of myOrders) {
       const cat = state.catalogById.get(o.itemId);
-      const color = (cat && cat.color) || RARITY_META[normRarity(o.rarity)].color;
+      const color = (cat && cat.color) || RARITY_META[o.rarity].color;
+      const busy = state.busyKeys.has(`cancel_buy_${o.idKey}`);
       html += `
         <div class="m20-row" style="--rc:${esc(color)}">
           <div class="m20-row-left">
             <div class="m20-row-mini">${buildWeaponSvg(o.filterType, color)}</div>
             <div>
               <div class="m20-row-title">${o.stattrack ? '<span style="color:#fb923c">ST™ </span>' : ''}${esc(o.name)}</div>
-              <div class="m20-row-sub">${esc(o.collection)} · Осталось: ${o.qty} шт. · Заморожено: ${fmtGold(o.price * o.qty)} G</div>
+              <div class="m20-row-sub">${esc(o.collection)} · Кол-во: ${o.qty} шт. · Заморожено: ${fmtGold(o.price * o.qty)} G</div>
             </div>
           </div>
           <div class="m20-row-right">
             <span style="font-weight:900;color:#60a5fa;font-variant-numeric:tabular-nums">${fmtGold(o.price)} G / шт.</span>
-            <button type="button" class="m20-btn-danger" data-m20-cancel-order="${esc(o.id)}">Отменить</button>
+            <button type="button" class="m20-btn-danger" data-m20-cancel-order="${esc(o.idKey)}"${busy ? ' disabled' : ''}>${busy ? '...' : 'Отменить запрос'}</button>
           </div>
         </div>
       `;
@@ -2215,37 +2836,43 @@
     main.innerHTML = html;
 
     main.querySelectorAll('[data-m20-cancel-order]').forEach((btn) => {
-      btn.addEventListener('click', () => cancelMyOrder(btn.getAttribute('data-m20-cancel-order')));
+      btn.addEventListener('click', () => executeCancelOrder(btn.getAttribute('data-m20-cancel-order')));
     });
   }
 
+  // --- Рендер вкладки «Мои продажи» ---
   function renderMySales() {
     const main = document.getElementById('sy-m20-main');
     if (!main || state.activeTab !== 'sales') return;
 
-    const mySales = state.listings
-      .filter((l) => l.sellerId === state.userId && !state.tombstones.has(l.id))
-      .sort((a, b) => b.ts - a.ts);
+    const mySales = state.email ? state.listings.filter((l) => l.sellerEmail === state.email) : [];
+    const expectedNet = mySales.reduce((acc, l) => acc + calcSellerNet(l.price), 0);
 
-    const netTotal = mySales.reduce((acc, l) => acc + calcSellerNet(l.price), 0);
-
-    let html = `
+    let html = renderErrorBannerHtml();
+    html += `
       <div class="m20-table-head">
         <div>
-          <div style="font-size:15px;font-weight:900">📤 Мои продажи</div>
-          <div style="font-size:12px;color:#94a3b8;margin-top:2px">Ожидаемая выручка (-20%): <b style="color:#4ade80">${fmtGold(netTotal)} G</b></div>
+          <div style="font-size:15px;font-weight:900">📤 Мои продажи (so2_market)</div>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px">Ожидаемая выручка (-20%): <b style="color:#4ade80">${fmtGold(expectedNet)} G</b></div>
         </div>
         <button type="button" id="sy-m20-new-sale-btn" class="m20-btn-primary">+ Выставить скин со склада</button>
       </div>
     `;
 
+    if (!state.email) {
+      html += '<div class="m20-empty">Войдите в аккаунт (email), чтобы управлять своими лотами на глобальном рынке.</div>';
+      main.innerHTML = html;
+      return;
+    }
+
     if (!mySales.length) {
-      html += '<div class="m20-empty">У вас нет активных лотов на продаже. Нажмите «+ Выставить скин со склада», чтобы разместить предложение.</div>';
+      html += '<div class="m20-empty">Активных лотов на продажу нет. Нажмите «+ Выставить скин со склада».</div>';
     } else {
       html += '<div class="m20-list">';
       for (const l of mySales) {
         const cat = state.catalogById.get(l.itemId);
-        const color = (cat && cat.color) || RARITY_META[normRarity(l.rarity)].color;
+        const color = (cat && cat.color) || RARITY_META[l.rarity].color;
+        const busy = state.busyKeys.has(`cancel_sell_${l.idKey}`);
         html += `
           <div class="m20-row" style="--rc:${esc(color)}">
             <div class="m20-row-left">
@@ -2257,7 +2884,7 @@
             </div>
             <div class="m20-row-right">
               <span style="font-weight:900;color:#fbbf24;font-variant-numeric:tabular-nums">${fmtGold(l.price)} G</span>
-              <button type="button" class="m20-btn-danger" data-m20-cancel-sale="${esc(l.id)}">Снять</button>
+              <button type="button" class="m20-btn-danger" data-m20-cancel-sale="${esc(l.idKey)}"${busy ? ' disabled' : ''}>${busy ? '...' : 'Снять с продажи'}</button>
             </div>
           </div>
         `;
@@ -2271,86 +2898,187 @@
     if (addBtn) addBtn.addEventListener('click', openInventoryPicker);
 
     main.querySelectorAll('[data-m20-cancel-sale]').forEach((btn) => {
-      btn.addEventListener('click', () => cancelMyListing(btn.getAttribute('data-m20-cancel-sale')));
+      btn.addEventListener('click', () => executeCancelListing(btn.getAttribute('data-m20-cancel-sale')));
     });
   }
 
+  // --- Окно стакана заявок (Order Book) ---
   function openOrderBook(itemId, isST) {
-    state.activeBookKey = itemId;
+    state.activeBookItemId = itemId;
     state.activeBookStatTrack = Boolean(isST);
     state.activeBookAction = 'none';
-    state.selectedSellIdx = -1;
+    state.selectedSellUid = '';
     renderOrderBook();
     const dlg = document.getElementById(DIALOG_ID);
     if (dlg) dlg.classList.add('is-open');
+    fetchAllMarketRows(true);
   }
 
   function closeOrderBook() {
-    state.activeBookKey = null;
+    state.activeBookItemId = null;
     state.activeBookAction = 'none';
     const dlg = document.getElementById(DIALOG_ID);
     if (dlg) dlg.classList.remove('is-open');
   }
 
-  function renderOrderBook() {
+  function buildOrderBookListsHtml(item, isST) {
+    const listings = getActiveListingsFor(item.id, item.name, isST);
+    const orders = getActiveOrdersFor(item.id, item.name, isST);
+
+    const levels = new Map();
+    for (const o of orders) {
+      const k = o.price.toFixed(2);
+      const prev = levels.get(k) || { price: o.price, qty: 0 };
+      prev.qty += o.qty;
+      levels.set(k, prev);
+    }
+    const levelList = Array.from(levels.values()).sort((a, b) => b.price - a.price).slice(0, 12);
+
+    const lotsHtml =
+      listings.length === 0
+        ? '<div class="m20-empty">Активных лотов от игроков пока нет.</div>'
+        : listings
+            .map((l) => {
+              const isMine = Boolean(state.email && l.sellerEmail === state.email);
+              const busy = state.busyKeys.has(isMine ? `cancel_sell_${l.idKey}` : `buy_${l.idKey}`);
+              return `
+                <div class="m20-lot-row">
+                  <div>
+                    <div style="font-weight:800;color:#f8fafc">${esc(l.sellerNick)} <span style="color:#64748b;font-weight:600">· #${l.pattern}</span></div>
+                    <div style="font-size:10px;color:#94a3b8">${esc(l.patternName)}${l.stattrack ? ' · <span style="color:#fb923c">ST™</span>' : ''}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-weight:900;color:#fbbf24;font-variant-numeric:tabular-nums">${fmtGold(l.price)} G</span>
+                    ${isMine
+                      ? `<button type="button" class="m20-btn-danger" data-m20-book-cancel="${esc(l.idKey)}"${busy ? ' disabled' : ''}>${busy ? '...' : 'Снять'}</button>`
+                      : `<button type="button" class="m20-btn-buy" data-m20-book-buy="${esc(l.idKey)}"${busy ? ' disabled' : ''}>${busy ? '...' : 'Купить'}</button>`}
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+    const ordersHtml =
+      levelList.length === 0
+        ? '<div class="m20-empty">Запросов на покупку пока нет.</div>'
+        : levelList
+            .map(
+              (lv) => `
+                <div class="m20-lot-row">
+                  <span style="font-weight:900;color:#60a5fa;font-variant-numeric:tabular-nums">${fmtGold(lv.price)} G</span>
+                  <span style="color:#cbd5e1;font-weight:700">${lv.qty} шт.</span>
+                </div>
+              `
+            )
+            .join('');
+
+    return {
+      listings,
+      orders,
+      lotsCount: listings.length,
+      ordersQty: orders.reduce((a, o) => a + o.qty, 0),
+      minListing: listings.length ? listings[0].price : null,
+      maxOrder: orders.length ? orders[0].price : null,
+      lotsHtml,
+      ordersHtml
+    };
+  }
+
+  function bindOrderBookListButtons(container) {
+    container.querySelectorAll('[data-m20-book-buy]').forEach((b) => {
+      b.addEventListener('click', () => executeBuyListing(b.getAttribute('data-m20-book-buy')));
+    });
+    container.querySelectorAll('[data-m20-book-cancel]').forEach((b) => {
+      b.addEventListener('click', () => executeCancelListing(b.getAttribute('data-m20-book-cancel')));
+    });
+  }
+
+  function refreshOrderBookListsOnly() {
     const dlg = document.getElementById(DIALOG_ID);
-    if (!dlg || !state.activeBookKey) return;
-    const item = state.catalogById.get(state.activeBookKey);
+    if (!dlg || !dlg.classList.contains('is-open') || !state.activeBookItemId) return;
+    const item = state.catalogById.get(state.activeBookItemId);
     if (!item) return;
 
-    resolveIdentity();
     const isST = item.stattrackEligible ? state.activeBookStatTrack : false;
-    const listings = getActiveListingsFor(item.id, isST);
-    const orders = getActiveOrdersFor(item.id, isST);
+    const book = buildOrderBookListsHtml(item, isST);
 
-    const minListing = listings.length ? listings[0].price : null;
-    const maxOrder = orders.length ? orders[0].price : null;
-    const lastKey = `${item.id}|${isST ? 1 : 0}`;
-    const lastSold = state.lastPrices[lastKey] || null;
+    const minEl = dlg.querySelector('#sy-m20-book-min');
+    const maxEl = dlg.querySelector('#sy-m20-book-max');
+    const lotsCntEl = dlg.querySelector('#sy-m20-book-lots-cnt');
+    const ordsCntEl = dlg.querySelector('#sy-m20-book-ords-cnt');
+    const lotsListEl = dlg.querySelector('#sy-m20-book-lots-list');
+    const ordsListEl = dlg.querySelector('#sy-m20-book-ords-list');
+
+    if (minEl) minEl.textContent = book.minListing !== null ? `${fmtGold(book.minListing)} G` : '—';
+    if (maxEl) maxEl.textContent = book.maxOrder !== null ? `${fmtGold(book.maxOrder)} G` : '—';
+    if (lotsCntEl) lotsCntEl.textContent = `${book.lotsCount} шт.`;
+    if (ordsCntEl) ordsCntEl.textContent = `${book.ordersQty} шт.`;
+    if (lotsListEl) {
+      lotsListEl.innerHTML = book.lotsHtml;
+      bindOrderBookListButtons(lotsListEl);
+    }
+    if (ordsListEl) ordsListEl.innerHTML = book.ordersHtml;
+  }
+
+  function renderOrderBook() {
+    const dlg = document.getElementById(DIALOG_ID);
+    if (!dlg || !state.activeBookItemId) return;
+    const item = state.catalogById.get(state.activeBookItemId);
+    if (!item) return;
+
+    resolveIdentitySync();
+    const isST = item.stattrackEligible ? state.activeBookStatTrack : false;
+    const book = buildOrderBookListsHtml(item, isST);
+    const lastSold = state.lastPrices[`${item.id}|${isST ? 1 : 0}`] || null;
     const refPrice = isST ? item.stattrackPrice : item.price;
 
     const matchingInv = readInventoryEntries().filter(
-      (e) => e.itemId === item.id && e.stattrack === isST
+      (e) => (e.itemId === item.id || norm(e.name) === norm(item.name)) && e.stattrack === isST
     );
 
     let actionHtml = '';
     if (state.activeBookAction === 'order') {
-      const defPrice = maxOrder ? roundGold(maxOrder + 0.01) : minListing ? Math.max(1, roundGold(minListing * 0.9)) : Math.max(1, roundGold(refPrice * 0.85));
+      const defPrice = book.maxOrder
+        ? roundGold(book.maxOrder + 0.01)
+        : book.minListing
+          ? Math.max(1, roundGold(book.minListing * 0.9))
+          : Math.max(1, roundGold(refPrice * 0.85));
+      const busy = state.busyKeys.has(`order_${item.id}`);
       actionHtml = `
         <div class="m20-form-box">
-          <div style="font-size:13px;font-weight:900;color:#60a5fa">📥 Новый запрос на покупку (Buy Order)</div>
+          <div style="font-size:13px;font-weight:900;color:#60a5fa">📥 Новый запрос на покупку (type: 'buy')</div>
           <div class="m20-form-row">
             <div>
               <label class="m20-f-label" for="sy-m20-ord-price">Цена за 1 шт. (G)</label>
               <input id="sy-m20-ord-price" class="m20-input" type="number" step="0.01" min="0.01" value="${defPrice}" />
             </div>
             <div>
-              <label class="m20-f-label" for="sy-m20-ord-qty">Количество (шт.)</label>
-              <input id="sy-m20-ord-qty" class="m20-input" type="number" step="1" min="1" max="50" value="1" />
+              <label class="m20-f-label" for="sy-m20-ord-qty">Количество (1–${MAX_ORDER_QTY})</label>
+              <input id="sy-m20-ord-qty" class="m20-input" type="number" step="1" min="1" max="${MAX_ORDER_QTY}" value="1" />
             </div>
           </div>
           <div id="sy-m20-ord-hint" style="font-size:12px;color:#cbd5e1"></div>
           <div class="m20-actions-row">
-            <button type="button" id="sy-m20-ord-submit" class="m20-btn-order">Подтвердить запрос</button>
+            <button type="button" id="sy-m20-ord-submit" class="m20-btn-order"${busy ? ' disabled' : ''}>${busy ? 'Отправка...' : 'Подтвердить запрос'}</button>
             <button type="button" id="sy-m20-act-cancel" class="m20-reset-btn">Отмена</button>
           </div>
         </div>
       `;
     } else if (state.activeBookAction === 'sell') {
-      const defSell = minListing ? Math.max(1, roundGold(minListing - 0.01)) : roundGold(refPrice);
-      if (state.selectedSellIdx === -1 && matchingInv.length > 0) {
-        state.selectedSellIdx = matchingInv[0].invIndex;
+      const defSell = book.minListing ? Math.max(1, roundGold(book.minListing - 0.01)) : roundGold(refPrice);
+      if (!state.selectedSellUid && matchingInv.length > 0) {
+        state.selectedSellUid = matchingInv[0].uid;
       }
       actionHtml = `
         <div class="m20-form-box">
-          <div style="font-size:13px;font-weight:900;color:#4ade80">📤 Продать скин со склада</div>
+          <div style="font-size:13px;font-weight:900;color:#4ade80">📤 Продать скин со склада (type: 'sell')</div>
           ${matchingInv.length === 0
-            ? '<div class="m20-empty">У вас на складе нет подходящей версии этого скина.</div>'
+            ? '<div class="m20-empty">На вашем складе нет подходящей версии этого скина.</div>'
             : `
               <div>
                 <label class="m20-f-label" for="sy-m20-sell-skin">Выберите экземпляр со склада</label>
                 <select id="sy-m20-sell-skin" class="m20-select">
-                  ${matchingInv.map((e) => `<option value="${e.invIndex}"${e.invIndex === state.selectedSellIdx ? ' selected' : ''}>${e.stattrack ? 'ST™ ' : ''}${esc(e.name)} · Паттерн #${e.pattern} (${esc(e.patternName)})</option>`).join('')}
+                  ${matchingInv.map((e) => `<option value="${esc(e.uid)}"${e.uid === state.selectedSellUid ? ' selected' : ''}>${e.stattrack ? 'ST™ ' : ''}${esc(e.name)} · Паттерн #${e.pattern} (${esc(e.patternName)})</option>`).join('')}
                 </select>
               </div>
               <div>
@@ -2367,17 +3095,6 @@
         </div>
       `;
     }
-
-    // Aggregate buy order book levels
-    const ordLevels = new Map();
-    for (const o of orders) {
-      const k = o.price.toFixed(2);
-      const prev = ordLevels.get(k) || { price: o.price, qty: 0, buyers: 0 };
-      prev.qty += o.qty;
-      prev.buyers += 1;
-      ordLevels.set(k, prev);
-    }
-    const levelList = Array.from(ordLevels.values()).sort((a, b) => b.price - a.price).slice(0, 12);
 
     dlg.innerHTML = `
       <div class="m20-sheet">
@@ -2397,9 +3114,9 @@
                   : ''}
               </div>
               <div class="m20-book-stats">
-                <div class="m20-stat-box">Мин. лот<b style="color:#fbbf24">${minListing !== null ? `${fmtGold(minListing)} G` : '—'}</b></div>
-                <div class="m20-stat-box">Макс. запрос<b style="color:#60a5fa">${maxOrder !== null ? `${fmtGold(maxOrder)} G` : '—'}</b></div>
-                <div class="m20-stat-box">Послед. сделка<b style="color:#4ade80">${lastSold !== null ? `${fmtGold(lastSold)} G` : `~${fmtGold(refPrice)} G`}</b></div>
+                <div class="m20-stat-box">Мин. лот<b id="sy-m20-book-min" style="color:#fbbf24">${book.minListing !== null ? `${fmtGold(book.minListing)} G` : '—'}</b></div>
+                <div class="m20-stat-box">Запрос<b id="sy-m20-book-max" style="color:#60a5fa">${book.maxOrder !== null ? `${fmtGold(book.maxOrder)} G` : '—'}</b></div>
+                <div class="m20-stat-box">Оценка<b style="color:#4ade80">${lastSold !== null ? `${fmtGold(lastSold)} G` : `~${fmtGold(refPrice)} G`}</b></div>
               </div>
             </div>
           </div>
@@ -2407,46 +3124,19 @@
           <div class="m20-actions-row">
             <button type="button" id="sy-m20-btn-open-order" class="m20-btn-order">📥 Заказать</button>
             <button type="button" id="sy-m20-btn-open-sell" class="m20-btn-primary">📤 Продать (${matchingInv.length})</button>
-            <div style="margin-left:auto;align-self:center;font-size:12px;color:#94a3b8">Баланс: <b style="color:#fbbf24">${fmtGold(getGold())} G</b></div>
+            <div style="margin-left:auto;font-size:12px;color:#94a3b8">Баланс: <b style="color:#fbbf24">${fmtGold(getGold())} G</b></div>
           </div>
 
           ${actionHtml}
 
           <div class="m20-book-cols">
             <div>
-              <div class="m20-subhead"><span>Лоты на продажу</span><span>${listings.length} шт.</span></div>
-              <div class="m20-lot-list">
-                ${listings.length === 0
-                  ? '<div class="m20-empty">Активных лотов пока нет. Выставите свой скин первым или оформите запрос!</div>'
-                  : listings.map((l) => `
-                    <div class="m20-lot-row">
-                      <div>
-                        <div style="font-weight:800;color:#f8fafc">${esc(l.sellerNick)} <span style="color:#64748b;font-weight:600">· #${l.pattern}</span></div>
-                        <div style="font-size:10px;color:#94a3b8">${esc(l.patternName)}${l.stattrack ? ' · <span style="color:#fb923c">ST™</span>' : ''}</div>
-                      </div>
-                      <div style="display:flex;align-items:center;gap:8px">
-                        <span style="font-weight:900;color:#fbbf24;font-variant-numeric:tabular-nums">${fmtGold(l.price)} G</span>
-                        ${l.sellerId === state.userId
-                          ? `<button type="button" class="m20-btn-danger" data-m20-book-cancel="${esc(l.id)}">Снять</button>`
-                          : `<button type="button" class="m20-btn-buy" data-m20-book-buy="${esc(l.id)}">Купить</button>`}
-                      </div>
-                    </div>
-                  `).join('')}
-              </div>
+              <div class="m20-subhead"><span>Лоты на продажу</span><span id="sy-m20-book-lots-cnt">${book.lotsCount} шт.</span></div>
+              <div id="sy-m20-book-lots-list" class="m20-lot-list">${book.lotsHtml}</div>
             </div>
-
             <div>
-              <div class="m20-subhead"><span>Стакан запросов</span><span>${orders.reduce((a, o) => a + o.qty, 0)} шт.</span></div>
-              <div class="m20-lot-list">
-                ${levelList.length === 0
-                  ? '<div class="m20-empty">Запросов на покупку пока нет.</div>'
-                  : levelList.map((lv) => `
-                    <div class="m20-lot-row">
-                      <span style="font-weight:900;color:#60a5fa;font-variant-numeric:tabular-nums">${fmtGold(lv.price)} G</span>
-                      <span style="color:#cbd5e1;font-weight:700">${lv.qty} шт.</span>
-                    </div>
-                  `).join('')}
-              </div>
+              <div class="m20-subhead"><span>Стакан запросов</span><span id="sy-m20-book-ords-cnt">${book.ordersQty} шт.</span></div>
+              <div id="sy-m20-book-ords-list" class="m20-lot-list">${book.ordersHtml}</div>
             </div>
           </div>
         </div>
@@ -2454,11 +3144,12 @@
     `;
 
     dlg.querySelector('#sy-m20-dlg-close').addEventListener('click', closeOrderBook);
+
     const stToggle = dlg.querySelector('#sy-m20-toggle-st');
     if (stToggle) {
       stToggle.addEventListener('click', () => {
         state.activeBookStatTrack = !state.activeBookStatTrack;
-        state.selectedSellIdx = -1;
+        state.selectedSellUid = '';
         renderOrderBook();
       });
     }
@@ -2467,6 +3158,7 @@
       state.activeBookAction = state.activeBookAction === 'order' ? 'none' : 'order';
       renderOrderBook();
     });
+
     dlg.querySelector('#sy-m20-btn-open-sell').addEventListener('click', () => {
       state.activeBookAction = state.activeBookAction === 'sell' ? 'none' : 'sell';
       renderOrderBook();
@@ -2480,19 +3172,19 @@
       });
     }
 
-    // Order form bindings
+    // Форма «Заказать»
     const ordPriceEl = dlg.querySelector('#sy-m20-ord-price');
     const ordQtyEl = dlg.querySelector('#sy-m20-ord-qty');
     const ordHintEl = dlg.querySelector('#sy-m20-ord-hint');
     const updateOrdHint = () => {
       if (!ordPriceEl || !ordQtyEl || !ordHintEl) return;
       const p = roundGold(parsePrice(ordPriceEl.value));
-      const q = Math.max(1, Math.min(50, Math.floor(Number(ordQtyEl.value) || 1)));
+      const q = Math.max(1, Math.min(MAX_ORDER_QTY, Math.floor(Number(ordQtyEl.value) || 1)));
       const tot = roundGold(p * q);
-      const otherMin = listings.find((l) => l.sellerId !== state.userId);
+      const otherMin = book.listings.find((l) => l.sellerEmail !== state.email);
       const instantNote =
         otherMin && p >= otherMin.price
-          ? `<div style="color:#4ade80;margin-top:4px;font-weight:700">⚡ Ваша цена выше мин. лота (${fmtGold(otherMin.price)} G) — покупка сработает мгновенно!</div>`
+          ? `<div style="color:#4ade80;margin-top:4px;font-weight:700">⚡ Есть лот по ${fmtGold(otherMin.price)} G — выкуп сработает мгновенно!</div>`
           : '';
       ordHintEl.innerHTML = `Будет заморожено: <b style="color:#fbbf24">${fmtGold(tot)} G</b>${instantNote}`;
     };
@@ -2503,15 +3195,19 @@
     }
     const ordSubmit = dlg.querySelector('#sy-m20-ord-submit');
     if (ordSubmit) {
-      ordSubmit.addEventListener('click', () => {
-        if (placeBuyOrder(item, isST, ordPriceEl.value, ordQtyEl.value)) {
+      ordSubmit.addEventListener('click', async () => {
+        ordSubmit.disabled = true;
+        const ok = await executePlaceBuyOrder(item, isST, ordPriceEl.value, ordQtyEl.value);
+        if (ok) {
           state.activeBookAction = 'none';
           renderOrderBook();
+        } else {
+          ordSubmit.disabled = false;
         }
       });
     }
 
-    // Sell form bindings
+    // Форма «Продать»
     const sellSkinEl = dlg.querySelector('#sy-m20-sell-skin');
     const sellPriceEl = dlg.querySelector('#sy-m20-sell-price');
     const sellFeeEl = dlg.querySelector('#sy-m20-sell-fee');
@@ -2519,18 +3215,17 @@
     const updateSellFee = () => {
       if (!sellPriceEl || !sellFeeEl) return;
       const p = roundGold(parsePrice(sellPriceEl.value));
-      const net = calcSellerNet(p);
-      sellFeeEl.textContent = `Вы получите: ${fmtGold(net)} G (комиссия рынка 20%)`;
+      sellFeeEl.textContent = `Вы получите: ${fmtGold(calcSellerNet(p))} G (комиссия рынка 20%)`;
       if (sellMatchEl) {
-        const otherOrder = orders.find((o) => o.buyerId !== state.userId && o.price >= p);
+        const otherOrder = book.orders.find((o) => o.buyerEmail !== state.email && o.price >= p);
         sellMatchEl.innerHTML = otherOrder
-          ? `<span style="color:#4ade80;font-weight:700">⚡ Есть встречный запрос по ${fmtGold(otherOrder.price)} G — скин продастся мгновенно (+${fmtGold(calcSellerNet(otherOrder.price))} G)!</span>`
-          : 'Если встречного запроса нет, лот появится на рынке для всех игроков.';
+          ? `<span style="color:#4ade80;font-weight:700">⚡ В базе есть запрос по ${fmtGold(otherOrder.price)} G — сделка исполнится мгновенно (+${fmtGold(calcSellerNet(otherOrder.price))} G)!</span>`
+          : 'Если встречного запроса нет, лот появится в таблице so2_market для всех игроков.';
       }
     };
     if (sellSkinEl) {
       sellSkinEl.addEventListener('change', (e) => {
-        state.selectedSellIdx = Number(e.target.value);
+        state.selectedSellUid = e.target.value;
       });
     }
     if (sellPriceEl) {
@@ -2539,26 +3234,26 @@
     }
     const sellSubmit = dlg.querySelector('#sy-m20-sell-submit');
     if (sellSubmit && sellSkinEl) {
-      sellSubmit.addEventListener('click', () => {
-        const chosenIdx = Number(sellSkinEl.value);
-        const entry = matchingInv.find((x) => x.invIndex === chosenIdx) || matchingInv[0];
-        if (listOrSellSkin(entry, sellPriceEl.value)) {
+      sellSubmit.addEventListener('click', async () => {
+        const chosen = matchingInv.find((x) => x.uid === sellSkinEl.value) || matchingInv[0];
+        sellSubmit.disabled = true;
+        const ok = await executeListOrSellSkin(chosen, sellPriceEl.value);
+        if (ok) {
           state.activeBookAction = 'none';
-          state.selectedSellIdx = -1;
+          state.selectedSellUid = '';
           renderOrderBook();
+        } else {
+          sellSubmit.disabled = false;
         }
       });
     }
 
-    dlg.querySelectorAll('[data-m20-book-buy]').forEach((b) => {
-      b.addEventListener('click', () => executeBuyListing(b.getAttribute('data-m20-book-buy')));
-    });
-    dlg.querySelectorAll('[data-m20-book-cancel]').forEach((b) => {
-      b.addEventListener('click', () => cancelMyListing(b.getAttribute('data-m20-book-cancel')));
-    });
+    bindOrderBookListButtons(dlg);
   }
 
+  // --- Окно выбора скина со склада («+ Выставить скин со склада») ---
   function openInventoryPicker() {
+    if (!ensureTradingEmail()) return;
     const picker = document.getElementById(PICKER_ID);
     if (!picker) return;
     renderInventoryPicker();
@@ -2596,6 +3291,7 @@
                 <input id="sy-m20-pick-price" class="m20-input" type="number" step="0.01" min="0.01" value="${invEntries[0].refPrice}" />
               </div>
               <div id="sy-m20-pick-fee" class="m20-fee-note">Вы получите: ${fmtGold(calcSellerNet(invEntries[0].refPrice))} G (комиссия рынка 20%)</div>
+              <div id="sy-m20-pick-match" style="font-size:11px;color:#94a3b8"></div>
               <div class="m20-actions-row">
                 <button type="button" id="sy-m20-pick-submit" class="m20-btn-primary">Выставить на рынок</button>
                 <button type="button" id="sy-m20-pick-cancel" class="m20-reset-btn">Отмена</button>
@@ -2612,11 +3308,24 @@
     const itemSel = picker.querySelector('#sy-m20-pick-item');
     const priceInput = picker.querySelector('#sy-m20-pick-price');
     const feeBox = picker.querySelector('#sy-m20-pick-fee');
+    const matchBox = picker.querySelector('#sy-m20-pick-match');
     const submitBtn = picker.querySelector('#sy-m20-pick-submit');
 
     const updateFee = () => {
       if (!priceInput || !feeBox) return;
-      feeBox.textContent = `Вы получите: ${fmtGold(calcSellerNet(parsePrice(priceInput.value)))} G (комиссия рынка 20%)`;
+      const p = roundGold(parsePrice(priceInput.value));
+      feeBox.textContent = `Вы получите: ${fmtGold(calcSellerNet(p))} G (комиссия рынка 20%)`;
+      if (matchBox && itemSel) {
+        const chosen = invEntries[Number(itemSel.value)];
+        const ord = chosen
+          ? getActiveOrdersFor(chosen.itemId, chosen.name, chosen.stattrack).find(
+              (o) => o.buyerEmail !== state.email && o.price >= p
+            )
+          : null;
+        matchBox.innerHTML = ord
+          ? `<span style="color:#4ade80;font-weight:700">⚡ Есть встречный запрос по ${fmtGold(ord.price)} G — скин продастся сразу!</span>`
+          : 'Лот будет опубликован в таблице public.so2_market.';
+      }
     };
 
     if (itemSel && priceInput) {
@@ -2630,10 +3339,14 @@
     }
 
     if (submitBtn && itemSel && priceInput) {
-      submitBtn.addEventListener('click', () => {
+      submitBtn.addEventListener('click', async () => {
         const chosen = invEntries[Number(itemSel.value)];
-        if (listOrSellSkin(chosen, priceInput.value)) {
+        submitBtn.disabled = true;
+        const ok = await executeListOrSellSkin(chosen, priceInput.value);
+        if (ok) {
           closeInventoryPicker();
+        } else {
+          submitBtn.disabled = false;
         }
       });
     }
@@ -2641,24 +3354,24 @@
 
   function refreshActiveViews() {
     updateTabCounts();
+    updateStatusBadge();
     if (!state.isOpen) return;
     if (state.activeTab === 'market') renderMarketGrid();
     else if (state.activeTab === 'orders') renderMyOrders();
     else if (state.activeTab === 'sales') renderMySales();
 
     const dlg = document.getElementById(DIALOG_ID);
-    if (dlg && dlg.classList.contains('is-open') && state.activeBookKey) {
-      renderOrderBook();
+    if (dlg && dlg.classList.contains('is-open') && state.activeBookItemId) {
+      if (state.activeBookAction === 'none') renderOrderBook();
+      else refreshOrderBookListsOnly();
     }
   }
 
-  function openMarket(initialTab) {
-    resolveIdentity();
+  async function openMarket(initialTab) {
     loadCatalog();
     buildMarketDOM();
     populateCollectionsSelect();
     connectRealtime();
-    updateConnectionBadge();
 
     if (initialTab && ['market', 'orders', 'sales'].includes(initialTab)) {
       state.activeTab = initialTab;
@@ -2676,7 +3389,10 @@
     state.isOpen = true;
     overlay.classList.add('is-open');
     document.body.style.overflow = 'hidden';
+
+    await resolveIdentityAsync();
     refreshActiveViews();
+    await fetchAllMarketRows(false);
   }
 
   function closeMarket() {
@@ -2688,9 +3404,13 @@
     document.body.style.overflow = '';
   }
 
+  // --- Интеграция в шапку сайта (исключая модальные окна) ---
   function mountHeaderTrigger() {
     if (document.getElementById(OPEN_BTN_ID)) return;
-    const header = document.querySelector('body > header') || document.querySelector('header, nav, .topbar, .navbar');
+    const header = document.querySelector('body > header') ||
+      Array.from(document.querySelectorAll('header, nav, .topbar, .navbar')).find(
+        (el) => !el.closest('.modal, [role="dialog"], [class*="modal"]')
+      );
     if (!header) return;
 
     const btn = document.createElement('button');
@@ -2737,21 +3457,22 @@
     });
   }
 
-  function boot() {
+  async function boot() {
     if (state.booted) return;
     state.booted = true;
-    loadMarketStorage();
-    resolveIdentity();
+    loadCaches();
     loadCatalog();
     injectStyles();
     mountHeaderTrigger();
     bindGlobalTriggers();
+    await resolveIdentityAsync();
     connectRealtime();
   }
 
   window.SO2Market = {
     open: openMarket,
     close: closeMarket,
+    reloadDB: () => fetchAllMarketRows(false),
     refresh: () => {
       loadCatalog();
       if (state.isOpen) {
@@ -2761,9 +3482,10 @@
     },
     getStats: () => ({
       catalogCount: state.catalog.length,
-      listingsCount: state.listings.filter((l) => !state.tombstones.has(l.id)).length,
-      ordersCount: state.orders.filter((o) => !state.tombstones.has(o.id) && o.qty > 0).length,
+      listingsCount: state.listings.length,
+      ordersCount: state.orders.length,
       realtimeReady: state.realtimeReady,
+      dbStatus: state.dbStatus,
       feePercent: Math.round(MARKET_FEE * 100)
     })
   };

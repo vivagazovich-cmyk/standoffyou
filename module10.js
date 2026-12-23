@@ -7,7 +7,7 @@
   const FLOOD_MS = 1500;
 
   const HEADER_BTN_ID = 'sy-m10-chat-toggle';
-  const PANEL_ID = 'sy-m10-chat-panel';
+  const PANEL_ID = 'sy-m10-chat-box';
   const STYLE_ID = 'sy-m10-chat-style';
 
   const OWNER_EMAIL = 'gelikdani15@gmail.com';
@@ -20,21 +20,16 @@
     userId: '',
     email: '',
     role: 'player',
-    nick: 'Гость',
-    authenticated: false,
+    nick: 'STANDOFFYOU',
+    hasProfile: false,
     onlineCount: 1,
     unread: 0,
     isOpen: false,
     isMinimized: false,
     lastSentAt: 0,
-    messages: []
+    messages: [],
+    sweepTimer: null
   };
-
-  function purgeLegacyChats() {
-    document
-      .querySelectorAll('#syRealChatContainer, #scLiveChatWidget, #liveChatBox, .live-chat-widget, #sy-m17-chat-panel, #sy-m17-chat-toggle')
-      .forEach((el) => el.remove());
-  }
 
   function esc(str) {
     return String(str || '').replace(/[&<>"']/g, (m) => ({
@@ -51,6 +46,54 @@
     if (typeof window.showToast === 'function') {
       try { window.showToast(msg, type); } catch (_) {}
     }
+  }
+
+  function purgeDuplicateChatsAndBotMail() {
+    const legacyIds = [
+      '#syRealChatContainer',
+      '#scLiveChatWidget',
+      '#liveChatBox',
+      '.live-chat-widget',
+      '#sy-m17-chat-panel',
+      '#sy-m17-chat-toggle',
+      '#sy-m10-chat-panel'
+    ];
+    document.querySelectorAll(legacyIds.join(',')).forEach((el) => el.remove());
+
+    document.querySelectorAll('div, section, aside, dialog, [role="dialog"]').forEach((el) => {
+      if (!el || !el.parentElement) return;
+      if (el.id === PANEL_ID || el.closest(`#${PANEL_ID}`)) return;
+      if (el.querySelector && el.querySelector(`#${PANEL_ID}`)) return;
+
+      const text = (el.textContent || '').trim();
+      if (text.length > 2200) return;
+      const lower = text.toLowerCase();
+      const isChatBox =
+        el.matches('[id*="chat"], [class*="chat"]') &&
+        (lower.includes('онлайн чат') ||
+          lower.includes('live chat') ||
+          lower.includes('чат игроков') ||
+          el.querySelector('input[type="text"], textarea'));
+      if (isChatBox) {
+        el.remove();
+      }
+    });
+
+    document.querySelectorAll('header button, header a, nav button, nav a, .topbar button, .navbar button').forEach((btn) => {
+      if (btn.id === HEADER_BTN_ID || btn.closest(`#${PANEL_ID}`)) return;
+      const t = (btn.textContent || '').trim().toLowerCase();
+      if (t === 'чат' || t.startsWith('💬 чат') || t.includes('live chat') || t.includes('онлайн чат')) {
+        btn.remove();
+      }
+    });
+
+    document.querySelectorAll('button, a, [role="button"]').forEach((el) => {
+      if (el.closest(`#${PANEL_ID}`)) return;
+      const t = (el.textContent || '').toLowerCase();
+      if (t.includes('открыть почту от бота') || t.includes('почта от бота')) {
+        el.remove();
+      }
+    });
   }
 
   function isJwtValid(token) {
@@ -70,7 +113,7 @@
     }
   }
 
-  function readAuthFromLocalStorage() {
+  function readAuthFromStorage() {
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -79,7 +122,6 @@
         if (!raw) continue;
         let parsed;
         try { parsed = JSON.parse(raw); } catch (_) { continue; }
-
         const sess = parsed && (parsed.currentSession || parsed.session || parsed);
         const user = sess && (sess.user || (parsed && parsed.user));
         const token = sess && (sess.access_token || sess.accessToken);
@@ -89,99 +131,110 @@
           const metaNick = typeof (meta.nick || meta.username || meta.nickname || meta.name) === 'string'
             ? (meta.nick || meta.username || meta.nickname || meta.name).trim()
             : '';
-          return {
-            email,
-            userId: String(user.id || email || ''),
-            metaNick
-          };
+          return { email, userId: String(user.id || email || ''), metaNick };
         }
       }
     } catch (_) {}
     return null;
   }
 
-  function readProfileNickFromStorage() {
+  function readLocalProfileCache() {
+    let nick = '';
+    let email = '';
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (!key || /auth-token/i.test(key) || key === STORAGE_KEY) continue;
+        if (!key || key === STORAGE_KEY) continue;
         const raw = localStorage.getItem(key);
-        if (!raw || (!raw.trim().startsWith('{') && !raw.trim().startsWith('['))) continue;
+        if (!raw) continue;
+        if (!email) {
+          const m = raw.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
+          if (m && !/auth-token/i.test(key)) email = m[0].trim().toLowerCase();
+        }
+        if (!raw.trim().startsWith('{') && !raw.trim().startsWith('[')) continue;
         let parsed;
         try { parsed = JSON.parse(raw); } catch (_) { continue; }
-        const cand =
+        const candNick =
           (parsed && (parsed.nick || parsed.username || parsed.nickname)) ||
           (parsed && parsed.profile && (parsed.profile.nick || parsed.profile.username || parsed.profile.nickname)) ||
           (parsed && parsed.state && (parsed.state.nick || parsed.state.username || parsed.state.nickname));
-        if (typeof cand === 'string' && cand.trim()) {
-          return cand.trim();
+        if (!nick && typeof candNick === 'string' && candNick.trim()) {
+          nick = candNick.trim();
+        }
+        const candEmail =
+          (parsed && parsed.email) ||
+          (parsed && parsed.profile && parsed.profile.email) ||
+          (parsed && parsed.user && parsed.user.email);
+        if (!email && typeof candEmail === 'string' && candEmail.includes('@')) {
+          email = candEmail.trim().toLowerCase();
         }
       }
     } catch (_) {}
+    return { nick, email };
+  }
+
+  function readHeaderNick() {
+    const header = document.querySelector('header');
+    if (!header) return '';
+    const nodes = Array.from(header.querySelectorAll('button, a, span, div'));
+    for (const el of nodes) {
+      if (el.id === HEADER_BTN_ID || el.closest(`#${PANEL_ID}`)) continue;
+      const raw = (el.textContent || '').trim();
+      if (!raw || raw.length > 32) continue;
+      if (/баланс|gold|кейс|апгрейд|рынок|склад|чат|профиль|войти|вход|\+/i.test(raw) && raw.length < 14) continue;
+      const cleaned = raw.replace(/[🟢🔴👑🛠💬⚡]/g, '').trim();
+      if (/^[A-Za-zА-Яа-яЁё0-9_-]{2,24}$/.test(cleaned) && !/^\d+$/.test(cleaned)) {
+        if (cleaned.toUpperCase() === 'STANDOFFYOU' || el.matches('[class*="profile"], [id*="profile"], [data-nick]')) {
+          return cleaned;
+        }
+      }
+    }
+    const profileEl = header.querySelector('[data-profile-nick], [data-user-nick], #header-nick, #profile-nick, .profile-nick, .user-nick');
+    if (profileEl) {
+      const t = (profileEl.textContent || '').trim();
+      if (t) return t;
+    }
     return '';
   }
 
-  function readHeaderProfileNick() {
-    const header = document.querySelector('header');
-    if (!header) return '';
-    const selectors = [
-      '[data-profile-nick]',
-      '[data-user-nick]',
-      '#header-nick',
-      '#profile-nick',
-      '.profile-nick',
-      '.user-nick',
-      '.profile-btn',
-      'button[class*="profile"]',
-      'a[class*="profile"]'
-    ];
-    for (const sel of selectors) {
-      const el = header.querySelector(sel);
-      if (!el || el.id === HEADER_BTN_ID) continue;
-      const txt = (el.textContent || '')
-        .replace(/профиль|profile|выход|logout|баланс|gold|g\b/gi, '')
-        .replace(/[🟢🔴👑🛠💬]/g, '')
-        .trim();
-      if (txt && txt.length >= 2 && txt.length <= 32 && !/^[\d\s.,]+$/.test(txt)) {
-        return txt;
-      }
+  function readAccountModalEmail() {
+    const modals = Array.from(document.querySelectorAll('.modal, [role="dialog"], [class*="modal"], [class*="account"], [class*="profile"]'));
+    for (const m of modals) {
+      if (m.id === PANEL_ID) continue;
+      const txt = m.textContent || '';
+      const match = txt.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i);
+      if (match) return match[0].trim().toLowerCase();
     }
     return '';
   }
 
   function resolveIdentity() {
-    const auth = readAuthFromLocalStorage();
-    const headerNick = readHeaderProfileNick();
-    const storageNick = readProfileNickFromStorage();
+    const auth = readAuthFromStorage();
+    const localCache = readLocalProfileCache();
+    const headerNick = readHeaderNick();
+    const modalEmail = readAccountModalEmail();
     const gs = window.state || window.gameState || window.USER_DATA || null;
     const gsNick = gs && typeof (gs.nick || gs.username || gs.nickname) === 'string'
       ? (gs.nick || gs.username || gs.nickname).trim()
       : '';
 
-    const resolvedNick = headerNick || gsNick || storageNick || (auth && auth.metaNick) || '';
+    const nick = headerNick || gsNick || localCache.nick || (auth && auth.metaNick) || 'STANDOFFYOU';
+    const email = (auth && auth.email) || modalEmail || localCache.email || '';
 
-    if (auth) {
-      state.authenticated = true;
-      state.email = auth.email;
-      state.userId = auth.userId || auth.email;
-      state.nick = resolvedNick || (auth.email ? auth.email.split('@')[0] : 'Игрок');
-      if (auth.email === OWNER_EMAIL) state.role = 'owner';
-      else if (auth.email === TESTER_EMAIL) state.role = 'tester';
-      else state.role = 'player';
-    } else {
-      state.authenticated = Boolean(resolvedNick);
-      state.email = '';
-      state.role = 'player';
-      state.nick = resolvedNick || 'Гость';
-      state.userId = `guest_${state.nick}`;
-    }
+    state.nick = nick.slice(0, 28);
+    state.email = email;
+    state.hasProfile = Boolean(nick || email || auth);
+    state.userId = (auth && auth.userId) || (email ? `mail_${email}` : `local_${state.nick}`);
+
+    if (email === OWNER_EMAIL) state.role = 'owner';
+    else if (email === TESTER_EMAIL) state.role = 'tester';
+    else state.role = 'player';
   }
 
   function resolveSupabaseClient() {
     if (window.supabaseClient && typeof window.supabaseClient.channel === 'function') return window.supabaseClient;
     if (window.sb && typeof window.sb.channel === 'function') return window.sb;
     if (window.supabase && typeof window.supabase.channel === 'function') return window.supabase;
-
     for (const k of Object.keys(window)) {
       if (k === 'supabase') continue;
       try {
@@ -199,9 +252,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) {
-        state.messages = arr.slice(-MAX_HISTORY);
-      }
+      if (Array.isArray(arr)) state.messages = arr.slice(-MAX_HISTORY);
     } catch (_) {}
   }
 
@@ -218,48 +269,6 @@
       return Number.isFinite(n) ? n : 0;
     }
     return 0;
-  }
-
-  function getBestSkinFromDom() {
-    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div, span, p')).filter((el) => {
-      if (el.closest(`#${PANEL_ID}`)) return false;
-      const t = (el.textContent || '').trim().toLowerCase();
-      return t === 'мои скины' || t === 'склад' || t.startsWith('мои скины');
-    });
-
-    let container = null;
-    for (const h of headings) {
-      const p = h.parentElement;
-      if (!p) continue;
-      const grid = p.querySelector('[class*="grid"], [class*="inventory"], [class*="skins"], [class*="cards"]') || h.nextElementSibling;
-      if (grid && grid.children.length >= 1) {
-        container = grid;
-        break;
-      }
-    }
-    if (!container) return null;
-
-    let best = null;
-    Array.from(container.children).forEach((card) => {
-      const text = (card.textContent || '').replace(/\s+/g, ' ').trim();
-      const priceMatch = text.match(/([\d\s.,]+)\s*G/i);
-      if (!priceMatch) return;
-      const price = parsePrice(priceMatch[1]);
-      const nameEl = card.querySelector('[class*="name"], [class*="title"], strong, b, h4, h5');
-      const name = (nameEl ? nameEl.textContent : text.replace(/[\d\s.,]+\s*G/gi, '')).trim();
-      if (!name) return;
-
-      const cls = `${card.className || ''}`.toLowerCase();
-      let rarity = 'rare';
-      if (cls.includes('nameless') || cls.includes('gold')) rarity = 'nameless';
-      else if (cls.includes('arcane') || cls.includes('red')) rarity = 'arcane';
-      else if (cls.includes('legendary') || cls.includes('pink')) rarity = 'legendary';
-      else if (cls.includes('epic') || cls.includes('purple')) rarity = 'epic';
-
-      if (!best || price > best.price) best = { name, price, rarity };
-    });
-
-    return best;
   }
 
   function getBestInventorySkin() {
@@ -299,8 +308,28 @@
       if (item && (!best || item.price > best.price)) best = item;
     }
 
-    const domBest = getBestSkinFromDom();
-    if (domBest && (!best || domBest.price > best.price)) best = domBest;
+    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div, span, p')).filter((el) => {
+      if (el.closest(`#${PANEL_ID}`)) return false;
+      const t = (el.textContent || '').trim().toLowerCase();
+      return t === 'мои скины' || t === 'склад' || t.startsWith('мои скины');
+    });
+    for (const h of headings) {
+      const parent = h.parentElement;
+      if (!parent) continue;
+      const grid = parent.querySelector('[class*="grid"], [class*="inventory"], [class*="skins"], [class*="cards"]') || h.nextElementSibling;
+      if (!grid) continue;
+      Array.from(grid.children).forEach((card) => {
+        const txt = (card.textContent || '').replace(/\s+/g, ' ').trim();
+        const m = txt.match(/([\d\s.,]+)\s*G/i);
+        if (!m) return;
+        const price = parsePrice(m[1]);
+        const nameEl = card.querySelector('[class*="name"], [class*="title"], strong, b, h4, h5');
+        const name = (nameEl ? nameEl.textContent : txt.replace(/[\d\s.,]+\s*G/gi, '')).trim();
+        if (!name) return;
+        if (!best || price > best.price) best = { name, price, rarity: 'legendary' };
+      });
+    }
+
     return best;
   }
 
@@ -343,9 +372,7 @@
         align-items: center;
         justify-content: center;
       }
-      #${HEADER_BTN_ID}.has-unread .m10-badge {
-        display: inline-flex;
-      }
+      #${HEADER_BTN_ID}.has-unread .m10-badge { display: inline-flex; }
       #${PANEL_ID} {
         display: none;
         position: fixed;
@@ -407,13 +434,7 @@
         line-height: 1.35;
         word-break: break-word;
       }
-      .m10-msg-meta {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin-bottom: 3px;
-        font-weight: 700;
-      }
+      .m10-msg-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; font-weight: 700; }
       .m10-role-owner {
         padding: 1px 6px;
         border-radius: 6px;
@@ -496,8 +517,33 @@
     const body = panel.querySelector('.m10-body');
     const onlineEl = panel.querySelector('.m10-online');
     if (onlineEl) onlineEl.textContent = `🟢 ${state.onlineCount} онлайн`;
-    if (!body) return;
 
+    const actions = panel.querySelector('.m10-head-actions');
+    if (actions) {
+      let clearBtn = actions.querySelector('.m10-clear');
+      if (state.role === 'owner' && !clearBtn) {
+        clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'm10-icon-btn m10-clear';
+        clearBtn.title = 'Очистить чат для всех';
+        clearBtn.textContent = '🧹';
+        clearBtn.addEventListener('click', () => {
+          state.messages = [];
+          saveHistory();
+          renderMessages();
+          if (state.channel && state.ready) {
+            try {
+              state.channel.send({ type: 'broadcast', event: 'chat_clear', payload: { fromEmail: state.email, ts: Date.now() } });
+            } catch (_) {}
+          }
+        });
+        actions.prepend(clearBtn);
+      } else if (state.role !== 'owner' && clearBtn) {
+        clearBtn.remove();
+      }
+    }
+
+    if (!body) return;
     if (!state.messages.length) {
       body.innerHTML = '<div style="color:#94a3b8;font-size:12px;text-align:center;padding:16px 0">Чат пуст. Напишите первым!</div>';
       return;
@@ -514,13 +560,7 @@
         const flexHtml = m.flexSkin
           ? `<div class="m10-flex-card">🗡 <b>${esc(m.flexSkin.name)}</b> · <span style="color:#fbbf24">${Number(m.flexSkin.price || 0)} G</span> · ${esc(m.flexSkin.rarity || 'rare')}</div>`
           : '';
-        return `
-          <div class="m10-msg">
-            <div class="m10-msg-meta"><span>${esc(m.nick)}</span>${badge}</div>
-            <div>${esc(m.text)}</div>
-            ${flexHtml}
-          </div>
-        `;
+        return `<div class="m10-msg"><div class="m10-msg-meta"><span>${esc(m.nick)}</span>${badge}</div><div>${esc(m.text)}</div>${flexHtml}</div>`;
       })
       .join('');
     body.scrollTop = body.scrollHeight;
@@ -562,16 +602,10 @@
     panel.setAttribute('role', 'complementary');
     panel.setAttribute('aria-label', 'Онлайн-чат STANDOFF YOU');
 
-    const clearBtn =
-      state.role === 'owner'
-        ? '<button type="button" class="m10-icon-btn m10-clear" title="Очистить чат для всех">🧹</button>'
-        : '';
-
     panel.innerHTML = `
       <div class="m10-head">
         <span>💬 Чат · <span class="m10-online">🟢 1 онлайн</span></span>
         <div class="m10-head-actions">
-          ${clearBtn}
           <button type="button" class="m10-icon-btn m10-min" title="Свернуть">—</button>
           <button type="button" class="m10-icon-btn m10-close" title="Закрыть">✕</button>
         </div>
@@ -585,26 +619,6 @@
         <button class="m10-send" type="submit">➤</button>
       </form>
     `;
-
-    const clearEl = panel.querySelector('.m10-clear');
-    if (clearEl) {
-      clearEl.addEventListener('click', () => {
-        resolveIdentity();
-        if (state.role !== 'owner') return;
-        state.messages = [];
-        saveHistory();
-        renderMessages();
-        if (state.channel && state.ready) {
-          try {
-            state.channel.send({
-              type: 'broadcast',
-              event: 'chat_clear',
-              payload: { fromEmail: state.email, ts: Date.now() }
-            });
-          } catch (_) {}
-        }
-      });
-    }
 
     panel.querySelector('.m10-min').addEventListener('click', () => {
       state.isMinimized = !state.isMinimized;
@@ -642,7 +656,7 @@
     if (!msg || typeof msg.text !== 'string') return;
     const clean = {
       id: msg.id || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      nick: String(msg.nick || 'Гость').slice(0, 32),
+      nick: String(msg.nick || 'STANDOFFYOU').slice(0, 28),
       role: msg.role === 'owner' || msg.role === 'tester' ? msg.role : 'player',
       text: String(msg.text).slice(0, 240),
       flexSkin: msg.flexSkin
@@ -655,9 +669,7 @@
       ts: Number(msg.ts || Date.now())
     };
     state.messages.push(clean);
-    if (state.messages.length > MAX_HISTORY) {
-      state.messages = state.messages.slice(-MAX_HISTORY);
-    }
+    if (state.messages.length > MAX_HISTORY) state.messages = state.messages.slice(-MAX_HISTORY);
     saveHistory();
     renderMessages();
 
@@ -669,11 +681,6 @@
 
   function sendChatMessage(text, flexSkin) {
     resolveIdentity();
-    if (!state.authenticated) {
-      safeToast('Войдите в аккаунт, чтобы писать в чат', 'info');
-      return false;
-    }
-
     const now = Date.now();
     if (now - state.lastSentAt < FLOOD_MS) {
       safeToast('Антифлуд: подождите 1.5 сек', 'info');
@@ -684,7 +691,7 @@
     const payload = {
       id: `${state.userId}_${now}`,
       senderId: state.userId,
-      nick: state.nick,
+      nick: state.nick || 'STANDOFFYOU',
       role: state.role,
       text: text.trim().slice(0, 240),
       flexSkin: flexSkin || null,
@@ -739,12 +746,19 @@
   }
 
   function bootModule10() {
-    purgeLegacyChats();
+    purgeDuplicateChatsAndBotMail();
     resolveIdentity();
     loadHistory();
     mountHeaderButton();
     mountChatPanel();
     connectRealtime();
+
+    if (!state.sweepTimer) {
+      state.sweepTimer = setInterval(() => {
+        purgeDuplicateChatsAndBotMail();
+        resolveIdentity();
+      }, 1000);
+    }
   }
 
   window.Module10 = {
@@ -758,8 +772,8 @@
   };
 
   if (document.readyState === 'complete') {
-    setTimeout(bootModule10, 400);
+    setTimeout(bootModule10, 300);
   } else {
-    window.addEventListener('load', () => setTimeout(bootModule10, 400), { once: true });
+    window.addEventListener('load', () => setTimeout(bootModule10, 300), { once: true });
   }
 })();

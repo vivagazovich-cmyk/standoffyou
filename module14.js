@@ -2,7 +2,94 @@
   'use strict';
 
   const STYLE_ID = 'syBalancedEsportsV14';
+  const OWNER_EMAIL = 'gelikdani15@gmail.com';
+  const ADMIN_TEXT_RE = /Абьюз|Админ-панель|GLOBAL WIPE/i;
 
+  // --- Определение почты текущего игрока из Supabase auth-token в localStorage ---
+  function normEmail(val) {
+    return String(val || '').trim().toLowerCase();
+  }
+
+  function decodeJwtPayload(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    try {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+      const payload = JSON.parse(atob(padded));
+      if (typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000)) {
+        return null;
+      }
+      return payload;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function getCurrentSessionEmail() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || !/auth-token/i.test(key)) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (_) {
+          continue;
+        }
+        const sess = parsed && (parsed.currentSession || parsed.session || parsed);
+        const token = sess && (sess.access_token || sess.accessToken);
+        const jwt = token ? decodeJwtPayload(token) : null;
+        if (token && !jwt) continue;
+        const user = (sess && sess.user) || (parsed && parsed.user);
+        const email = normEmail((user && user.email) || (jwt && jwt.email) || '');
+        if (email) return email;
+      }
+    } catch (_) {}
+
+    const gs = window.currentUser || window.authUser || window.user || window.state || window.gameState;
+    if (gs && typeof gs === 'object') {
+      const fallbackEmail = normEmail(gs.email || (gs.user && gs.user.email) || (gs.profile && gs.profile.email) || '');
+      if (fallbackEmail) return fallbackEmail;
+    }
+    return '';
+  }
+
+  function isOwner() {
+    return getCurrentSessionEmail() === OWNER_EMAIL;
+  }
+
+  // --- Железное удаление кнопок и модалок админки для всех, кроме владельца ---
+  function enforceAdminAccessGuard() {
+    if (isOwner()) return;
+
+    const buttonsAndLinks = document.querySelectorAll('button, a, [role="button"], [role="menuitem"]');
+    for (let i = 0; i < buttonsAndLinks.length; i++) {
+      const el = buttonsAndLinks[i];
+      if (!el || !el.isConnected) continue;
+      if (el.closest('#sy-m20-overlay')) continue;
+      const txt = (el.textContent || '').trim();
+      if (ADMIN_TEXT_RE.test(txt)) {
+        el.remove();
+      }
+    }
+
+    const modals = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .modal, .dialog, .popup, [id*="admin"], [id*="abuse"], [id*="sy-m16"]');
+    for (let i = 0; i < modals.length; i++) {
+      const el = modals[i];
+      if (!el || !el.isConnected) continue;
+      if (el.id === 'sy-m20-overlay' || el.id === 'sy-m20-dialog' || el.id === 'sy-m20-picker') continue;
+      const txt = (el.textContent || '').trim();
+      if (ADMIN_TEXT_RE.test(txt)) {
+        el.remove();
+      }
+    }
+  }
+
+  // --- Внедрение стилей (БЕЗ display: !important на кнопки шапки) ---
   function injectEsportsStyles() {
     let style = document.getElementById(STYLE_ID);
     if (!style) {
@@ -12,7 +99,7 @@
     }
 
     style.textContent = `
-      /* === 1. ОСНОВНОЙ ТЁМНО-СИНИЙ КИБЕРСПОРТИВНЫЙ СТИЛЬ (syBalancedEsportsV14) === */
+      /* === 1. ТЁМНО-СИНИЙ КИБЕРСПОРТИВНЫЙ СТИЛЬ (syBalancedEsportsV14) === */
       html, body {
         background: radial-gradient(ellipse at top, #17233b 0%, #0c1220 55%, #080c16 100%) fixed !important;
         color: #f8fafc !important;
@@ -25,7 +112,6 @@
         box-sizing: border-box;
       }
 
-      /* Карточки, панели и контейнеры */
       .card, .case-card, .skin-card, .item-card, .panel, .box, .stat-card,
       [class*="card"]:not(#sy-m20-overlay *):not(#sy-m20-dialog *):not(#sy-m20-picker *) {
         background: linear-gradient(180deg, #161f33 0%, #111827 100%) !important;
@@ -33,7 +119,6 @@
         color: #f8fafc !important;
       }
 
-      /* Золотые акценты и киберспортивные кнопки */
       .gold, .balance, [class*="balance"], [id*="balance"], .price, [class*="price"] {
         color: #fbbf24 !important;
       }
@@ -52,7 +137,6 @@
         font-weight: 800 !important;
       }
 
-      /* Аккуратный общий вид шапки на ПК и планшетах */
       header {
         background: linear-gradient(180deg, rgba(22, 31, 51, 0.96) 0%, rgba(12, 18, 32, 0.96) 100%) !important;
         border-bottom: 1px solid rgba(251, 191, 36, 0.28) !important;
@@ -60,11 +144,23 @@
         box-sizing: border-box !important;
       }
 
-      /* === 2. ЖЁСТКИЙ ФИКС ШАПКИ (HEADER) НА МОБИЛЬНЫХ ЭКРАНАХ === */
+      /* === 2. МОБИЛЬНАЯ ВЁРСТКА ШАПКИ, ЛОГОТИПА И ВКЛАДОК (@media max-width: 768px) === */
       @media (max-width: 768px) {
+        /* Жёсткий фикс размера логотипа STANDOFF в шапке */
+        header svg,
+        header img,
+        [class*="logo"] svg,
+        [class*="logo"] img {
+          width: 34px !important;
+          height: 34px !important;
+          max-width: 34px !important;
+          max-height: 34px !important;
+          flex-shrink: 0 !important;
+        }
+
+        /* Контейнеры внутри header (без width: 100% на дочерние элементы) */
         header,
         header > div,
-        header > div > div,
         header .header-inner,
         header .header-left,
         header .header-right,
@@ -79,45 +175,35 @@
           display: flex !important;
           flex-wrap: wrap !important;
           align-items: center !important;
-          justify-content: flex-start !important;
           gap: 6px !important;
-          padding: 8px !important;
+          padding: 6px 8px !important;
           max-width: 100vw !important;
-          width: 100% !important;
           height: auto !important;
-          min-height: 0 !important;
-          overflow: visible !important;
           box-sizing: border-box !important;
         }
 
-        header > div,
-        header > div > div {
+        header > div {
           padding: 2px 0 !important;
         }
 
-        /* Запрет сжатия, обрезания и наезда текста кнопок, бейджей и капсулы баланса */
+        /* Видимые кнопки, бейджи и капсула баланса внутри header (свойство display НЕ трогаем!) */
         header button,
         header a,
         header span,
         header > div > div {
-          flex: 0 0 auto !important;
-          flex-shrink: 0 !important;
           width: auto !important;
-          min-width: max-content !important;
-          max-width: 100% !important;
+          max-width: fit-content !important;
+          flex: 0 0 auto !important;
           white-space: nowrap !important;
-          overflow: visible !important;
-          text-overflow: clip !important;
-          position: static !important;
-          transform: none !important;
-          margin: 0 !important;
-          padding: 5px 9px !important;
+          padding: 5px 8px !important;
           font-size: 11px !important;
           line-height: 1.25 !important;
+          margin: 0 !important;
+          position: static !important;
+          transform: none !important;
           box-sizing: border-box !important;
         }
 
-        /* Внутренние span внутри кнопок шапки без лишнего двойного отступа */
         header button span,
         header a span {
           padding: 0 !important;
@@ -126,7 +212,7 @@
           border: none !important;
         }
 
-        /* === 3. ЧИТАЕМЫЕ ВКЛАДКИ РЕЖИМОВ БЕЗ ОБРЕЗАНИЯ БУКВ === */
+        /* Компактные читаемые вкладки режимов */
         nav,
         [role="tablist"],
         .tabs,
@@ -137,9 +223,8 @@
           flex-wrap: wrap !important;
           align-items: center !important;
           justify-content: flex-start !important;
-          gap: 6px !important;
+          gap: 5px !important;
           overflow: visible !important;
-          width: 100% !important;
           max-width: 100vw !important;
           height: auto !important;
           padding: 6px 8px !important;
@@ -157,21 +242,18 @@
         .nav-tabs a,
         .mode-tabs button,
         .tabs-bar button {
-          flex: 0 0 auto !important;
-          flex-shrink: 0 !important;
           width: auto !important;
           min-width: max-content !important;
+          flex: 0 0 auto !important;
           white-space: nowrap !important;
-          overflow: visible !important;
-          text-overflow: clip !important;
-          padding: 6px 10px !important;
+          padding: 5px 9px !important;
           font-size: 11.5px !important;
           line-height: 1.25 !important;
           margin: 0 !important;
           box-sizing: border-box !important;
         }
 
-        /* === 4. АДАПТАЦИЯ МОДАЛЬНЫХ ОКОН И ЖИВОГО ЧАТА НА ТЕЛЕФОНЕ === */
+        /* Адаптация модальных окон и Живого чата на телефоне */
         .modal,
         .modal-content,
         .modal-dialog,
@@ -192,24 +274,27 @@
           max-width: calc(100vw - 16px) !important;
           box-sizing: border-box !important;
         }
-
-        .modal-content,
-        .modal-dialog,
-        .dialog-body {
-          width: calc(100vw - 16px) !important;
-          margin-left: auto !important;
-          margin-right: auto !important;
-        }
       }
     `;
   }
 
   function boot() {
     injectEsportsStyles();
+    enforceAdminAccessGuard();
+
+    // Повторные лёгкие проверки при кликах и раз в 1.5с (без MutationObserver)
+    document.addEventListener('click', () => {
+      setTimeout(enforceAdminAccessGuard, 100);
+    }, true);
+    setInterval(() => {
+      if (!document.hidden) enforceAdminAccessGuard();
+    }, 1500);
   }
 
   window.Module14 = {
     reapply: injectEsportsStyles,
+    enforceGuard: enforceAdminAccessGuard,
+    isOwner,
     styleId: STYLE_ID
   };
 

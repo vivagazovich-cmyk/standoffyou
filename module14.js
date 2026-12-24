@@ -269,4 +269,42 @@
   window.addEventListener('load', () => {
     setTimeout(applyTheme, 200);
   }, { once: true });
+ /* Точечный фикс наезжания баланса и сжатия букв во вкладках на iPhone / Telegram */
+  if (!document.getElementById('syPhoneTightFix')) {
+    const tStyle = document.createElement('style');
+    tStyle.id = 'syPhoneTightFix';
+    tStyle.textContent = `
+      @media (max-width: 768px) {
+        /* 1. Убираем наезжание кнопки «Бонус» на баланс голды в шапке */
+        header, header > div {
+          position: relative !important;
+          flex-wrap: wrap !important;
+          align-items: center !important;
+          gap: 6px !important;
+        }
+        header button, header span, header div {
+          position: static !important;
+          transform: none !important;
+          margin: 0 !important;
+        }
+
+        /* 2. Нормальные читаемые названия вкладок вместо «Ке Ко Ми Ра» */
+        nav, [role="tablist"], .tabs, .nav-tabs, #sy-compact-tabs {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          gap: 5px !important;
+          overflow: visible !important;
+        }
+        nav button, [role="tablist"] button, .tabs button, .nav-tabs button, #sy-compact-tabs button {
+          flex: 0 0 auto !important;
+          width: auto !important;
+          min-width: max-content !important;
+          white-space: nowrap !important;
+          padding: 6px 10px !important;
+          font-size: 11.5px !important;
+        }
+      }
+    `;
+    document.head.appendChild(tStyle);
+  }
 })();

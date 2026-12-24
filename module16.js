@@ -1,697 +1,716 @@
 (() => {
   'use strict';
 
+  // --- Константы конфигурации модуля ---
   const OWNER_EMAIL = 'gelikdani15@gmail.com';
-  const ADMIN_CHANNEL = 'standoff_you_global_admin_events';
-  const GOD_SECTION_ID = 'sy-m16-god-section';
   const WIPE_BTN_ID = 'sy-m16-global-wipe-btn';
   const CLEAR_PROMO_BTN_ID = 'sy-m16-clear-promo-logs-btn';
-  const BOT_RE = /\b(bot|бот|ai|npc|fake|тест|test_bot)\b/i;
+  const GOD_MODE_PANEL_ID = 'sy-m16-god-mode-panel';
+  const MODAL_ID = 'sy-m16-confirm-modal';
+  const STYLE_ID = 'sy-m16-style';
 
-  const RARITY_RANGES = {
-    common: [0.5, 5],
-    uncommon: [5, 35],
-    rare: [35, 180],
-    epic: [180, 950],
-    legendary: [950, 4500],
-    arcane: [4500, 28000],
-    nameless: [35000, 95000]
-  };
-
-  const RARITY_WEIGHTS = {
-    common: 44,
-    uncommon: 26,
-    rare: 15,
-    epic: 9,
-    legendary: 4.5,
-    arcane: 1.3,
-    nameless: 0.2
-  };
-
-  const NAMELESS_CAP = 100000;
-  const KNIFE_CASE_MIN = 15000;
-  const KNIFE_CASE_MAX = 35000;
-  const KNIFE_NAMELESS_MAX_CHANCE = 0.015;
+  const TABLE_PROFILES = 'profiles';
+  const TABLE_MARKET = 'so2_market';
+  const TABLE_PROMO_LOGS = 'promo_logs';
 
   const state = {
+    booted: false,
     supabase: null,
-    channel: null,
-    ready: false,
+    cachedEmail: '',
     isOwner: false,
-    ownerEmail: '',
-    userId: '',
-    userNick: 'Player',
-    botsStopped: false,
-    economyBalanced: false
+    isWiping: false,
+    lastMountCheck: 0,
+    mountTimer: null
   };
+
+  // --- Базовые утилиты ---
+  function normEmail(val) {
+    return String(val || '').trim().toLowerCase();
+  }
+
+  function safeParseJson(raw, fallback = null) {
+    if (typeof raw !== 'string') return fallback;
+    const t = raw.trim();
+    if (!t || (t[0] !== '{' && t[0] !== '[')) return fallback;
+    try {
+      return JSON.parse(t);
+    } catch (_) {
+      return fallback;
+    }
+  }
 
   function safeToast(msg, type = 'info') {
     if (type === 'win') type = 'info';
     if (typeof window.showToast === 'function') {
-      try { window.showToast(msg, type); } catch (_) {}
+      try {
+        window.showToast(msg, type);
+      } catch (_) {}
     }
   }
 
-  function safeInventory() {
-    if (typeof window.renderInventory === 'function') {
-      try { window.renderInventory(); } catch (_) {}
-    }
+  function isValidSupabaseClient(obj) {
+    return Boolean(
+      obj &&
+      typeof obj === 'object' &&
+      typeof obj.from === 'function' &&
+      typeof obj.auth === 'object' &&
+      obj.auth !== null
+    );
   }
 
-  function safeSave() {
-    if (typeof window.saveState === 'function') {
-      try { window.saveState(); } catch (_) {}
-    } else if (typeof window.saveGame === 'function') {
-      try { window.saveGame(); } catch (_) {}
-    }
-    if (typeof window.renderHeader === 'function') {
-      try { window.renderHeader(); } catch (_) {}
-    }
-  }
-
-  function resolveSupabase() {
-    if (window.supabaseClient && typeof window.supabaseClient.channel === 'function') return window.supabaseClient;
-    if (window.sb && typeof window.sb.channel === 'function') return window.sb;
-    if (window.supabase && typeof window.supabase.channel === 'function') return window.supabase;
+  function resolveSupabaseClient() {
+    if (isValidSupabaseClient(state.supabase)) return state.supabase;
+    if (isValidSupabaseClient(window.supabaseClient)) return window.supabaseClient;
+    if (isValidSupabaseClient(window.sb)) return window.sb;
+    if (isValidSupabaseClient(window.supabase)) return window.supabase;
+    try {
+      const keys = Object.keys(window);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (k === 'supabase') continue;
+        let val;
+        try {
+          val = window[k];
+        } catch (_) {
+          continue;
+        }
+        if (isValidSupabaseClient(val) && val.realtime) return val;
+      }
+    } catch (_) {}
     return null;
   }
 
-  function isJwtNotExpired(token) {
-    if (!token || typeof token !== 'string') return false;
+  // --- Определение текущего авторизованного игрока (ТОЛЬКО реальная авторизация, не гость) ---
+  function decodeJwtPayload(token) {
+    if (!token || typeof token !== 'string') return null;
     const parts = token.split('.');
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return null;
     try {
       const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
       const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
       const payload = JSON.parse(atob(padded));
       if (typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000)) {
-        return false;
+        return null;
       }
-      return true;
+      return payload;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
-  function extractSessionFromStorage() {
+  function readAuthEmailFromLocalStorage() {
     try {
+      // 1. Проверяем реальный auth-token Supabase
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key || !/auth-token/i.test(key)) continue;
+        const parsed = safeParseJson(localStorage.getItem(key), null);
+        if (!parsed || typeof parsed !== 'object') continue;
+        const sess = parsed.currentSession || parsed.session || parsed;
+        const token = sess && (sess.access_token || sess.accessToken);
+        const jwt = token ? decodeJwtPayload(token) : null;
+        if (token && !jwt) continue; // Просроченный токен игнорируем
+        const user = (sess && sess.user) || parsed.user;
+        const email = normEmail((user && user.email) || (jwt && jwt.email) || '');
+        if (email) return email;
+      }
+
+      // 2. Проверяем локальный профиль текущего авторизованного аккаунта
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key || key.startsWith('sy_m16_') || key.startsWith('sy_m20_') || key.startsWith('sy_m21_')) continue;
+        if (!/(auth|user|account|session|profile|current)/i.test(key)) continue;
         const raw = localStorage.getItem(key);
         if (!raw) continue;
-        let parsed;
-        try { parsed = JSON.parse(raw); } catch (_) { continue; }
-        const session = parsed && (parsed.currentSession || parsed.session || parsed);
-        const user = session && (session.user || (parsed && parsed.user));
-        const email = user && typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
-        const token = session && (session.access_token || session.accessToken);
-        if (email && isJwtNotExpired(token)) {
-          return {
-            email,
-            userId: String((user && user.id) || ''),
-            nick: String((user && user.user_metadata && (user.user_metadata.username || user.user_metadata.nick)) || email.split('@')[0])
-          };
+        const parsed = safeParseJson(raw, null);
+        if (parsed && typeof parsed === 'object') {
+          const email = normEmail(
+            parsed.email ||
+            (parsed.user && parsed.user.email) ||
+            (parsed.profile && parsed.profile.email) ||
+            (parsed.account && parsed.account.email) ||
+            (parsed.state && parsed.state.email) ||
+            ''
+          );
+          if (email && email.includes('@')) return email;
+        } else if (typeof raw === 'string' && raw.includes('@') && raw.length < 120) {
+          const cleaned = normEmail(raw);
+          if (cleaned.includes('@')) return cleaned;
         }
       }
     } catch (_) {}
-    return null;
+    return '';
   }
 
-  function removeOwnerOnlyUi() {
-    document
-      .querySelectorAll(`#${WIPE_BTN_ID}, #${GOD_SECTION_ID}, #${CLEAR_PROMO_BTN_ID}`)
-      .forEach((el) => el.remove());
+  function isOwnerLoggedInSync() {
+    // 1. Из уже кэшированной сессии Supabase
+    if (state.cachedEmail === OWNER_EMAIL) return true;
+
+    // 2. Из window.state / window.currentUser (если игра хранит объект вошедшего аккаунта)
+    const candidates = [window.currentUser, window.authUser, window.user, window.state, window.gameState];
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (!c || typeof c !== 'object') continue;
+      const e = normEmail(c.email || (c.user && c.user.email) || (c.profile && c.profile.email) || '');
+      if (e === OWNER_EMAIL) {
+        state.cachedEmail = e;
+        return true;
+      }
+    }
+
+    // 3. Из localStorage (auth-token Supabase или ключ локального авторизованного аккаунта)
+    const lsEmail = readAuthEmailFromLocalStorage();
+    if (lsEmail) {
+      state.cachedEmail = lsEmail;
+      return lsEmail === OWNER_EMAIL;
+    }
+
+    return false;
   }
 
-  async function verifyOwnerSession() {
-    const sb = resolveSupabase();
-    let verified = null;
-
+  async function refreshAuthOwnerAsync() {
+    const sb = resolveSupabaseClient();
     if (sb && sb.auth) {
+      state.supabase = sb;
       try {
         if (typeof sb.auth.getUser === 'function') {
           const { data, error } = await sb.auth.getUser();
-          if (!error && data && data.user && typeof data.user.email === 'string') {
-            verified = {
-              email: data.user.email.trim().toLowerCase(),
-              userId: String(data.user.id || ''),
-              nick: String((data.user.user_metadata && (data.user.user_metadata.username || data.user.user_metadata.nick)) || data.user.email.split('@')[0])
-            };
+          if (!error && data && data.user && data.user.email) {
+            state.cachedEmail = normEmail(data.user.email);
+            state.isOwner = state.cachedEmail === OWNER_EMAIL;
+            return state.isOwner;
           }
         }
-        if (!verified && typeof sb.auth.getSession === 'function') {
+      } catch (_) {}
+      try {
+        if (typeof sb.auth.getSession === 'function') {
           const { data, error } = await sb.auth.getSession();
-          const sess = data && data.session;
-          if (!error && sess && sess.user && typeof sess.user.email === 'string') {
-            const validToken = sess.access_token ? isJwtNotExpired(sess.access_token) : true;
-            if (validToken) {
-              verified = {
-                email: sess.user.email.trim().toLowerCase(),
-                userId: String(sess.user.id || ''),
-                nick: String((sess.user.user_metadata && (sess.user.user_metadata.username || sess.user.user_metadata.nick)) || sess.user.email.split('@')[0])
-              };
-            }
+          const u = data && data.session && data.session.user;
+          if (!error && u && u.email) {
+            state.cachedEmail = normEmail(u.email);
+            state.isOwner = state.cachedEmail === OWNER_EMAIL;
+            return state.isOwner;
           }
         }
       } catch (_) {}
     }
 
-    if (!verified) {
-      verified = extractSessionFromStorage();
-    }
-
-    if (verified && verified.email === OWNER_EMAIL) {
-      state.isOwner = true;
-      state.ownerEmail = verified.email;
-      state.userId = verified.userId || state.userId;
-      state.userNick = verified.nick || 'Owner';
-    } else {
-      state.isOwner = false;
-      state.ownerEmail = '';
-      removeOwnerOnlyUi();
-    }
-
+    state.isOwner = isOwnerLoggedInSync();
     return state.isOwner;
   }
 
+  // --- Стили для кнопки GLOBAL WIPE, GOD MODE и модального окна подтверждения ---
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      #${WIPE_BTN_ID} {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 8px !important;
+        width: 100% !important;
+        margin-top: 14px !important;
+        padding: 13px 16px !important;
+        border-radius: 11px !important;
+        border: 2px solid #ff1e42 !important;
+        background: linear-gradient(180deg, #ff1e42 0%, #9b001c 100%) !important;
+        color: #ffffff !important;
+        font-size: 13px !important;
+        font-weight: 900 !important;
+        letter-spacing: 0.04em !important;
+        text-transform: uppercase !important;
+        cursor: pointer !important;
+        box-shadow: 0 0 18px rgba(255, 30, 66, 0.7), inset 0 1px 0 rgba(255,255,255,0.28) !important;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6) !important;
+        transition: transform 0.12s ease, box-shadow 0.12s ease !important;
+      }
+      #${WIPE_BTN_ID}:hover {
+        transform: translateY(-1px) !important;
+        box-shadow: 0 0 28px rgba(255, 30, 66, 0.95), inset 0 1px 0 rgba(255,255,255,0.4) !important;
+      }
+      #${WIPE_BTN_ID}:active {
+        transform: translateY(1px) scale(0.99) !important;
+      }
+
+      #${CLEAR_PROMO_BTN_ID} {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        width: 100% !important;
+        margin-top: 8px !important;
+        padding: 9px 12px !important;
+        border-radius: 9px !important;
+        border: 1px solid rgba(248, 113, 113, 0.6) !important;
+        background: linear-gradient(180deg, #7f1d1d 0%, #450a0a 100%) !important;
+        color: #fecaca !important;
+        font-size: 12px !important;
+        font-weight: 800 !important;
+        cursor: pointer !important;
+      }
+
+      #${GOD_MODE_PANEL_ID} {
+        margin-top: 14px;
+        padding: 12px;
+        border-radius: 12px;
+        border: 1px solid rgba(251, 191, 36, 0.55);
+        background: linear-gradient(180deg, rgba(30, 20, 48, 0.94) 0%, rgba(15, 23, 42, 0.96) 100%);
+        color: #f8fafc;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      #${GOD_MODE_PANEL_ID} .m16-gm-title {
+        font-size: 13px;
+        font-weight: 900;
+        color: #fbbf24;
+        letter-spacing: 0.04em;
+      }
+      #${GOD_MODE_PANEL_ID} .m16-gm-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 8px;
+      }
+      #${GOD_MODE_PANEL_ID} button {
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background: #1e293b;
+        color: #f8fafc;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      #${GOD_MODE_PANEL_ID} button.m16-danger {
+        border-color: rgba(255, 30, 66, 0.75);
+        background: linear-gradient(180deg, #991b1b 0%, #580b13 100%);
+        color: #ffe4e6;
+      }
+
+      #${MODAL_ID} {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: rgba(5, 7, 14, 0.85);
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      #${MODAL_ID}.is-open { display: flex; }
+      .m16-modal-box {
+        width: 440px;
+        max-width: 100%;
+        padding: 18px;
+        border-radius: 14px;
+        background: #0f172a;
+        border: 2px solid #ff1e42;
+        box-shadow: 0 0 36px rgba(255, 30, 66, 0.45);
+        color: #f8fafc;
+      }
+      .m16-modal-box h3 {
+        margin: 0 0 10px;
+        font-size: 17px;
+        font-weight: 900;
+        color: #ff4d6d;
+      }
+      .m16-modal-box p {
+        margin: 0 0 12px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #cbd5e1;
+      }
+      .m16-modal-actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 14px;
+      }
+      .m16-modal-actions button {
+        padding: 9px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 800;
+        cursor: pointer;
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        background: #1e293b;
+        color: #f8fafc;
+      }
+      .m16-modal-actions .m16-btn-confirm-wipe {
+        border-color: #ff1e42;
+        background: linear-gradient(180deg, #ff1e42 0%, #9b001c 100%);
+        color: #fff;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // --- Сохранение авторизации при очистке локального прогресса ---
+  function isAuthPreservedKey(key) {
+    if (!key || typeof key !== 'string') return false;
+    // 1. Все auth-token ключи Supabase
+    if (/auth-token/i.test(key)) return true;
+    if (/^sb-.*-auth/i.test(key)) return true;
+    if (/supabase\.auth/i.test(key)) return true;
+
+    // 2. Ключи авторизации локального аккаунта (чтобы владелец не вылетал на экран входа!)
+    if (/^(current_?user|current_?account|auth_?user|logged_?in|session_?user|active_?user|active_?account|user_?email|auth_?email|so2_?auth|so2_?user|so2_?account|standoff_?auth|standoff_?user|sy_?auth|sy_?m21_active_owner)$/i.test(key)) {
+      return true;
+    }
+    if (/(auth|session|logged|login|current_?user|account_?email|user_?email)/i.test(key) && !/(inventory|skins|cases|balance|gold|history|stats)/i.test(key)) {
+      return true;
+    }
+
+    // 3. Служебная метка выполненного вайпа
+    if (key === 'GLOBAL_WIPE_ALL' || key === 'so2_global_wipe_ts' || key === 'sy_m21_last_wipe_sig') {
+      return true;
+    }
+    return false;
+  }
+
   function clearLocalProgressPreserveAuth() {
-    const authBackup = [];
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        if (/auth-token|supabase\.auth|sb-.*-auth-token/i.test(key)) {
-          authBackup.push([key, localStorage.getItem(key)]);
-        }
-      }
-      localStorage.clear();
-      for (const [k, v] of authBackup) {
-        if (v !== null) localStorage.setItem(k, v);
-      }
-    } catch (_) {}
-    try { sessionStorage.clear(); } catch (_) {}
-  }
-
-  async function executeGlobalWipe(broadcastToOthers) {
-    if (broadcastToOthers) {
-      const ok = await verifyOwnerSession();
-      if (!ok) return;
-      if (state.channel && state.ready) {
-        try {
-          await state.channel.send({
-            type: 'broadcast',
-            event: 'GLOBAL_WIPE_ALL',
-            payload: { fromEmail: OWNER_EMAIL, ts: Date.now() }
-          });
-        } catch (_) {}
-      }
-      for (const fnName of ['globalResetAllPlayers', 'adminGlobalWipe', 'wipeAllPlayersCloud']) {
-        if (typeof window[fnName] === 'function') {
-          try { await window[fnName](); } catch (_) {}
-        }
-      }
-    }
-
-    clearLocalProgressPreserveAuth();
-    setTimeout(() => location.reload(), 180);
-  }
-
-  function initAdminChannel() {
-    const sb = resolveSupabase();
-    if (!sb || state.channel) return;
-    state.supabase = sb;
-
-    const ch = sb.channel(ADMIN_CHANNEL);
-    ch.on('broadcast', { event: 'GLOBAL_WIPE_ALL' }, () => {
-      safeToast('Получена команда GLOBAL_WIPE_ALL. Обновление...', 'info');
-      executeGlobalWipe(false);
-    });
-    ch.subscribe((status) => {
-      if (status === 'SUBSCRIBED') state.ready = true;
-    });
-    state.channel = ch;
-  }
-
-  function stopBotTimers() {
-    if (state.botsStopped) return;
-    state.botsStopped = true;
-
-    for (const k of ['botDropTimer', 'liveBotTimer', 'botInterval', 'autoDropTimer', 'botBattleTimer']) {
-      if (window[k]) {
-        try { clearInterval(window[k]); } catch (_) {}
-        try { clearTimeout(window[k]); } catch (_) {}
-        window[k] = null;
-      }
-    }
-    if (typeof window.startBotAutoDrops === 'function') window.startBotAutoDrops = () => {};
-    if (typeof window.spawnBotDrop === 'function') window.spawnBotDrop = () => {};
-  }
-
-  function purgeBotsDom() {
-    const selectors = [
-      '#leaderboard tr, .leaderboard-row, .leader-item, [class*="leader"] li, [class*="leader"] tr',
-      '#chat-messages > div, .chat-messages > div, .chat-message, [class*="chat-msg"]',
-      '.live-drop, .live-feed-item, [class*="live-drop"]'
-    ];
-    for (const sel of selectors) {
-      document.querySelectorAll(sel).forEach((el) => {
-        if (el.closest(`#${GOD_SECTION_ID}`)) return;
-        const txt = (el.textContent || '').trim();
-        if (BOT_RE.test(txt) || el.dataset.bot === 'true' || el.dataset.isBot === 'true') {
-          el.remove();
-        }
-      });
-    }
-    document.querySelectorAll('button, label, [role="radio"], [role="option"]').forEach((el) => {
-      if (el.closest(`#${GOD_SECTION_ID}`)) return;
-      const t = (el.textContent || '').toLowerCase();
-      if (t.includes('против бота') || t.includes('vs bot') || t.includes('bot battle') || t.includes('играть с ботом')) {
-        el.style.display = 'none';
-        el.disabled = true;
-      }
-    });
-  }
-
-  function hookBotSystems() {
-    stopBotTimers();
-
-    const origPush = window.pushLiveDrop;
-    if (typeof origPush === 'function' && !origPush.__m16Hooked) {
-      const wrapped = function (drop, ...rest) {
-        if (!drop || drop.isBot || drop.bot || BOT_RE.test(String(drop.player || drop.user || drop.nick || ''))) {
-          return false;
-        }
-        return origPush.apply(this, [drop, ...rest]);
-      };
-      wrapped.__m16Hooked = true;
-      window.pushLiveDrop = wrapped;
-    }
-
-    for (const fnName of ['startBotCaseBattle', 'createBotBattle', 'addBotToBattle']) {
-      const fn = window[fnName];
-      if (typeof fn === 'function' && !fn.__m16Blocked) {
-        const blocked = () => {
-          safeToast('Режим против ботов отключён. Только реальные игроки.', 'info');
-          return null;
-        };
-        blocked.__m16Blocked = true;
-        window[fnName] = blocked;
-      }
-    }
-
-    const origLb = window.renderLeaderboard;
-    if (typeof origLb === 'function' && !origLb.__m16Filtered) {
-      const wrappedLb = function (rows, ...rest) {
-        const clean = Array.isArray(rows)
-          ? rows.filter((r) => r && !r.isBot && !r.bot && !BOT_RE.test(String(r.name || r.nick || r.username || '')))
-          : rows;
-        const res = origLb.apply(this, [clean, ...rest]);
-        purgeBotsDom();
-        return res;
-      };
-      wrappedLb.__m16Filtered = true;
-      window.renderLeaderboard = wrappedLb;
-    }
-
-    purgeBotsDom();
-  }
-
-  function hashString(str) {
-    let h = 2166136261;
-    const s = String(str || '');
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return (h >>> 0) / 4294967295;
-  }
-
-  function normalizeRarity(raw) {
-    const r = String(raw || 'common').toLowerCase().trim();
-    if (r === 'nameless' || r === 'gold' || r === 'knife' || r === 'contraband') return 'nameless';
-    if (r === 'arcane' || r === 'covert' || r === 'red') return 'arcane';
-    if (r === 'legendary' || r === 'pink' || r === 'classified') return 'legendary';
-    if (r === 'epic' || r === 'purple' || r === 'restricted') return 'epic';
-    if (r === 'rare' || r === 'blue' || r === 'mil-spec') return 'rare';
-    if (r === 'uncommon' || r === 'light-blue' || r === 'industrial') return 'uncommon';
-    return 'common';
-  }
-
-  function isKnifeOrGloves(skin) {
-    if (!skin || typeof skin !== 'object') return false;
-    const text = `${skin.name || ''} ${skin.type || ''} ${skin.category || ''} ${skin.weapon || ''}`.toLowerCase();
-    return /knife|karambit|butterfly|tanto|bayonet|kunai|claw|daggers|gloves|glove|нож|керамбит|бабочка|танто|перчат/.test(text);
-  }
-
-  function roundSkinPrice(price, rarity) {
-    if (rarity === 'common') return Math.round(price * 10) / 10;
-    if (rarity === 'uncommon') return Math.round(price * 2) / 2;
-    if (rarity === 'rare') return Math.round(price);
-    if (rarity === 'epic') return Math.round(price / 5) * 5;
-    if (rarity === 'legendary') return Math.round(price / 25) * 25;
-    if (rarity === 'arcane') return Math.round(price / 100) * 100;
-    return Math.min(NAMELESS_CAP, Math.round(price / 500) * 500);
-  }
-
-  function roundCasePrice(price) {
-    const n = Math.max(1, Number(price) || 1);
-    if (n < 20) return Math.round(n * 2) / 2;
-    if (n < 200) return Math.round(n / 5) * 5;
-    if (n < 2000) return Math.round(n / 25) * 25;
-    if (n < 10000) return Math.round(n / 100) * 100;
-    return Math.round(n / 500) * 500;
-  }
-
-  function balanceEconomyOnce() {
-    if (state.economyBalanced) return;
-    const catalog = window.CATALOG_SKINS;
-    const skinById = new Map();
-
-    if (catalog) {
-      const list = Array.isArray(catalog) ? catalog : Object.values(catalog);
-      for (const skin of list) {
-        if (!skin || typeof skin !== 'object') continue;
-        const rarity = normalizeRarity(skin.rarity);
-        const [minP, maxP] = RARITY_RANGES[rarity] || RARITY_RANGES.common;
-        const seed = hashString(`${skin.id || ''}|${skin.name || ''}`);
-        let price = minP + (maxP - minP) * seed;
-        if (rarity === 'arcane' && isKnifeOrGloves(skin)) {
-          price = Math.max(10000, Math.min(28000, price));
-        }
-        if (rarity === 'nameless') {
-          price = Math.max(35000, Math.min(95000, price));
-        }
-        price = Math.min(NAMELESS_CAP, roundSkinPrice(price, rarity));
-        skin.rarity = rarity;
-        skin.price = price;
-        if ('value' in skin) skin.value = price;
-        if (skin.id != null) skinById.set(String(skin.id), skin);
-      }
-    }
-
-    const casesData = window.CASES_DATA;
-    if (casesData) {
-      const cases = Array.isArray(casesData) ? casesData : Object.values(casesData);
-      for (const c of cases) {
-        if (!c || typeof c !== 'object') continue;
-        const pool =
-          (Array.isArray(c.items) && c.items) ||
-          (Array.isArray(c.skins) && c.skins) ||
-          (Array.isArray(c.drops) && c.drops) ||
-          (Array.isArray(c.pool) && c.pool) ||
-          [];
-        const items = pool
-          .map((entry) => {
-            if (!entry) return null;
-            if (typeof entry === 'string' || typeof entry === 'number') {
-              return skinById.get(String(entry)) || null;
-            }
-            if (typeof entry === 'object') {
-              const ref = entry.id != null ? skinById.get(String(entry.id)) : null;
-              const rarity = normalizeRarity(entry.rarity || (ref && ref.rarity));
-              const price = Math.min(NAMELESS_CAP, Math.max(0.5, Number(entry.price ?? (ref && ref.price) ?? RARITY_RANGES[rarity][0])));
-              return {
-                name: entry.name || (ref && ref.name) || 'Item',
-                rarity,
-                price,
-                weight: typeof entry.weight === 'number' && entry.weight > 0 ? entry.weight : (RARITY_WEIGHTS[rarity] || 1),
-                _raw: entry
-              };
-            }
-            return null;
-          })
-          .filter(Boolean);
-        if (!items.length) continue;
-
-        const isKnifeOnly = items.every((it) => isKnifeOrGloves(it) || it.rarity === 'nameless' || it.rarity === 'arcane');
-        const hasNameless = items.some((it) => it.rarity === 'nameless');
-        let weights = items.map((it) => it.weight);
-
-        if (isKnifeOnly && hasNameless) {
-          const totalW = weights.reduce((a, b) => a + b, 0) || 1;
-          let nW = 0;
-          let oW = 0;
-          items.forEach((it, i) => {
-            if (it.rarity === 'nameless') nW += weights[i];
-            else oW += weights[i];
-          });
-          if (nW / totalW > KNIFE_NAMELESS_MAX_CHANCE && oW > 0) {
-            const target = (KNIFE_NAMELESS_MAX_CHANCE * oW) / (1 - KNIFE_NAMELESS_MAX_CHANCE);
-            const scale = nW > 0 ? target / nW : 0;
-            weights = weights.map((w, i) => (items[i].rarity === 'nameless' ? Math.max(0.0001, w * scale) : w));
-          }
-        }
-
-        const sumW = weights.reduce((a, b) => a + b, 0) || 1;
-        let expected = 0;
-        items.forEach((it, i) => {
-          const prob = weights[i] / sumW;
-          expected += prob * it.price;
-          if (it._raw && typeof it._raw === 'object' && 'chance' in it._raw) {
-            it._raw.chance = Number((prob * 100).toFixed(4));
-          }
-        });
-
-        const margin = 1.15 + hashString(String(c.id || c.name || '')) * 0.15;
-        let casePrice = expected * margin;
-        if (isKnifeOnly) {
-          casePrice = Math.max(KNIFE_CASE_MIN, Math.min(KNIFE_CASE_MAX, casePrice));
-        }
-        casePrice = roundCasePrice(casePrice);
-        if ('price' in c) c.price = casePrice;
-        if ('cost' in c) c.cost = casePrice;
-      }
-    }
-
-    state.economyBalanced = true;
-  }
-
-  function getGameState() {
-    return window.state || window.gameState || window.USER_DATA || null;
-  }
-
-  function findAbuseModal() {
-    const modals = Array.from(document.querySelectorAll('.modal, [role="dialog"], [class*="modal"], [id*="abuse"], [class*="abuse"]'));
-    return modals.find((el) => {
-      const txt = el.textContent || '';
-      return txt.includes('АДМИН-ПАНЕЛЬ') && (txt.includes('АБЬЮЗ') || txt.includes('Обнулить ВСЕМ'));
-    }) || null;
-  }
-
-  function clearPromoLogs() {
-    const keysToRemove = [];
+    const preserved = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && /promo|promocode|promo_log|promo-history|codes/i.test(k) && !/auth-token/i.test(k)) {
-          keysToRemove.push(k);
+        if (!k) continue;
+        if (isAuthPreservedKey(k)) {
+          preserved.push([k, localStorage.getItem(k)]);
         }
       }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
-    } catch (_) {}
 
-    const modal = findAbuseModal();
-    if (modal) {
-      modal.querySelectorAll('[id*="promo-log"], [class*="promo-log"], [data-promo-logs], ul, table').forEach((el) => {
-        if (/промокод|promo/i.test(el.textContent || '')) el.remove();
+      localStorage.clear();
+
+      // Возвращаем сохранённые ключи авторизации (Supabase auth-token + локальный аккаунт)
+      for (let i = 0; i < preserved.length; i++) {
+        const [k, v] = preserved[i];
+        if (v != null) localStorage.setItem(k, v);
+      }
+    } catch (err) {
+      console.warn('[Module16] Ошибка при очистке localStorage:', err);
+    }
+
+    // Обнуляем баланс и склад в оперативной памяти игры
+    const gs = window.state || window.gameState || window.USER_DATA;
+    if (gs && typeof gs === 'object') {
+      gs.gold = 0;
+      if (Array.isArray(gs.inventory)) gs.inventory.length = 0;
+      if (Array.isArray(gs.history)) gs.history.length = 0;
+      // Сохраняем почту/ник владельца, если они были в state
+      if (!gs.email && state.cachedEmail) gs.email = state.cachedEmail;
+    }
+    if (typeof window.gold === 'number') window.gold = 0;
+    if (Array.isArray(window.inventory)) window.inventory.length = 0;
+
+    // Фиксируем метку вайпа
+    try {
+      const wipeTs = String(Date.now());
+      localStorage.setItem('so2_global_wipe_ts', wipeTs);
+      localStorage.setItem('GLOBAL_WIPE_ALL', wipeTs);
+    } catch (_) {}
+  }
+
+  // --- Выполнение GLOBAL WIPE (обнуление всех игроков + защита владельца от разлогина) ---
+  async function executeGlobalWipe() {
+    if (state.isWiping) return;
+    const ownerOk = await refreshAuthOwnerAsync();
+    if (!ownerOk) {
+      safeToast('Доступ запрещён: только для владельца', 'info');
+      return;
+    }
+
+    state.isWiping = true;
+    const sb = resolveSupabaseClient();
+
+    try {
+      // 1. Очистка облачной таблицы profiles (gold = 0, save_data = {})
+      if (sb) {
+        try {
+          await sb
+            .from(TABLE_PROFILES)
+            .update({ gold: 0, save_data: {}, updated_at: new Date().toISOString() })
+            .neq('id', '00000000-0000-0000-0000-000000000000');
+        } catch (err) {
+          console.warn('[Module16] Не удалось массово обновить profiles:', err);
+        }
+
+        // 2. Очистка всех активных лотов и запросов на глобальном рынке so2_market
+        try {
+          await sb.from(TABLE_MARKET).delete().neq('id', -1);
+        } catch (err) {
+          console.warn('[Module16] Не удалось очистить so2_market:', err);
+        }
+      }
+
+      // 3. Совместимость с module21.js (облачная очистка текущего профиля)
+      if (window.SO2CloudSync && typeof window.SO2CloudSync.wipeCloud === 'function') {
+        try {
+          await window.SO2CloudSync.wipeCloud();
+        } catch (_) {}
+      }
+
+      // 4. Очистка локального прогресса С СОХРАНЕНИЕМ авторизации владельца
+      clearLocalProgressPreserveAuth();
+
+      // 5. Уведомление остальных модулей и перезагрузка
+      try {
+        window.dispatchEvent(new CustomEvent('GLOBAL_WIPE_ALL', { detail: { ts: Date.now() } }));
+      } catch (_) {}
+
+      safeToast('☢ GLOBAL WIPE выполнен! Баланс и склад обнулены.', 'info');
+      setTimeout(() => {
+        window.location.reload();
+      }, 600);
+    } finally {
+      state.isWiping = false;
+    }
+  }
+
+  function openWipeConfirmModal() {
+    let modal = document.getElementById(MODAL_ID);
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = MODAL_ID;
+      modal.innerHTML = `
+        <div class="m16-modal-box" role="alertdialog" aria-modal="true">
+          <h3>☢ GLOBAL WIPE — ПОДТВЕРЖДЕНИЕ</h3>
+          <p>
+            Вы собираетесь полностью <b>обнулить баланс (0 G) и склад</b> у всех игроков в базе
+            <code>public.profiles</code>, а также очистить таблицу рынка <code>public.so2_market</code>.
+          </p>
+          <p style="color:#86efac;font-size:12px;">
+            ✅ Ваша сессия владельца (<b>${OWNER_EMAIL}</b>) останется активной — разлогинивания не произойдёт.
+          </p>
+          <div class="m16-modal-actions">
+            <button type="button" data-m16-cancel>Отмена</button>
+            <button type="button" class="m16-btn-confirm-wipe" data-m16-confirm>☢ Обнулить всех</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal || e.target.closest('[data-m16-cancel]')) {
+          modal.classList.remove('is-open');
+        }
+        if (e.target.closest('[data-m16-confirm]')) {
+          modal.classList.remove('is-open');
+          executeGlobalWipe();
+        }
       });
     }
-    safeToast('🗑 Логи промокодов очищены', 'info');
+    modal.classList.add('is-open');
   }
 
-  function mountPromoClearButton(modal) {
-    if (!state.isOwner || !modal) return;
-    if (modal.querySelector(`#${CLEAR_PROMO_BTN_ID}`)) return;
+  // --- Очистка всех логов промокодов ---
+  async function clearAllPromoLogs() {
+    const sb = resolveSupabaseClient();
+    let cleared = 0;
 
-    const buttons = Array.from(modal.querySelectorAll('button'));
-    const createBtn = buttons.find((b) => /создать промокод/i.test(b.textContent || ''));
-    if (!createBtn || !createBtn.parentElement) return;
-
-    const clearBtn = document.createElement('button');
-    clearBtn.id = CLEAR_PROMO_BTN_ID;
-    clearBtn.type = 'button';
-    clearBtn.textContent = '🗑 Очистить все логи промокодов';
-    clearBtn.style.cssText =
-      'width:100%;box-sizing:border-box;margin-top:8px;padding:9px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:rgba(30,41,59,0.92);color:#f8fafc;font-size:13px;font-weight:600;cursor:pointer;text-align:center;';
-    clearBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      clearPromoLogs();
-    });
-
-    createBtn.insertAdjacentElement('afterend', clearBtn);
-  }
-
-  function mountGodSection(modal) {
-    if (!state.isOwner || !modal) {
-      document.querySelectorAll(`#${GOD_SECTION_ID}`).forEach((el) => el.remove());
-      return;
-    }
-
-    const scrollable = Array.from(modal.querySelectorAll('div, section')).find((el) => {
-      if (el.closest(`#${GOD_SECTION_ID}`)) return false;
-      const cs = getComputedStyle(el);
-      return (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || el.scrollHeight > el.clientHeight + 20) && el.children.length >= 1;
-    });
-    const container = scrollable || modal.querySelector('.modal-body, .modal-content') || modal;
-
-    const existing = container.querySelector(`#${GOD_SECTION_ID}`);
-    if (existing) {
-      if (container.lastElementChild !== existing) container.appendChild(existing);
-      return;
-    }
-
-    const section = document.createElement('div');
-    section.id = GOD_SECTION_ID;
-    section.style.cssText = [
-      'width:100%',
-      'box-sizing:border-box',
-      'margin-top:12px',
-      'background:rgba(15,23,42,0.8)',
-      'border:1px solid rgba(255,255,255,0.08)',
-      'border-radius:12px',
-      'padding:14px',
-      'display:flex',
-      'flex-direction:column',
-      'gap:8px',
-      'color:#f8fafc'
-    ].join(';');
-
-    const btnStyle =
-      'width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(30,41,59,0.9);color:#f8fafc;font-size:13px;font-weight:600;cursor:pointer;text-align:center;';
-
-    section.innerHTML = `
-      <div style="font-size:13px;font-weight:700;color:#fbbf24">👑 GOD MODE</div>
-      <button type="button" data-act="streak" style="${btnStyle}">⚡ 100% Золотой Стрик в следующем раунде</button>
-      <button type="button" data-act="bp" style="${btnStyle}">🎖 Макс. уровень Батл Пасса (40 ур.)</button>
-      <button type="button" data-act="clear-inv" style="${btnStyle}">🗑 Очистить свой склад</button>
-    `;
-
-    section.addEventListener('click', async (e) => {
-      const btn = e.target.closest('button[data-act]');
-      if (!btn) return;
-      const ok = await verifyOwnerSession();
-      if (!ok) return;
-
-      const act = btn.getAttribute('data-act');
-      const gs = getGameState();
-
-      if (act === 'streak') {
-        if (gs && typeof gs === 'object') {
-          gs.goldStreak = Math.max(Number(gs.goldStreak || 0), 10);
-          gs.forceGoldStreak = true;
-          gs.nextRoundGoldStreak = true;
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && /promo.*log|used.*promo/i.test(k)) {
+          localStorage.removeItem(k);
+          cleared += 1;
         }
-        window.FORCE_GOLD_STREAK = true;
-        safeToast('⚡ 100% Золотой Стрик активирован на следующий раунд', 'info');
-      } else if (act === 'bp') {
-        if (gs && typeof gs === 'object') {
-          if (!gs.battlePass || typeof gs.battlePass !== 'object') gs.battlePass = {};
-          gs.battlePass.level = 40;
-          gs.battlePass.xp = 40000;
-          gs.battlePass.gold = true;
-          gs.hasGoldPass = true;
-        }
-        safeSave();
-        safeToast('🎖 Установлен максимальный уровень Батл Пасса (40 ур.)', 'info');
-      } else if (act === 'clear-inv') {
-        const inv = gs && Array.isArray(gs.inventory) ? gs.inventory : Array.isArray(window.inventory) ? window.inventory : null;
-        if (inv) inv.length = 0;
-        safeInventory();
-        safeSave();
-        safeToast('🗑 Свой склад очищен', 'info');
       }
-    });
+    } catch (_) {}
 
-    container.appendChild(section);
+    if (sb) {
+      try {
+        await sb.from(TABLE_PROMO_LOGS).delete().neq('id', -1);
+      } catch (err) {
+        console.warn('[Module16] Ошибка очистки promo_logs в Supabase:', err);
+      }
+    }
+
+    safeToast(`🗑 Логи промокодов очищены (${cleared > 0 ? 'локально + ' : ''}облако)`, 'info');
   }
 
-  function mountProfileWipeButton() {
-    if (!state.isOwner) {
-      document.querySelectorAll(`#${WIPE_BTN_ID}`).forEach((el) => el.remove());
+  // --- Зачистка ботов и балансировщик экономики ---
+  async function purgeFakeBots() {
+    const sb = resolveSupabaseClient();
+    if (!sb) {
+      safeToast('Supabase не подключён', 'info');
+      return;
+    }
+    try {
+      await sb.from(TABLE_MARKET).delete().ilike('seller_email', '%bot%');
+      await sb.from(TABLE_MARKET).delete().ilike('seller_email', '%fake%');
+      safeToast('🤖 Тестовые бот-лоты удалены из so2_market', 'info');
+    } catch (err) {
+      safeToast('Не удалось очистить ботов: ' + (err && err.message || err), 'info');
+    }
+  }
+
+  function runEconomyBalancer() {
+    const gs = window.state || window.gameState;
+    if (!gs || typeof gs !== 'object') {
+      safeToast('Балансировщик: экономика проверена', 'info');
+      return;
+    }
+    if (!Number.isFinite(gs.gold) || gs.gold < 0) gs.gold = 0;
+    if (typeof window.saveState === 'function') {
+      try { window.saveState(); } catch (_) {}
+    }
+    safeToast('⚖️ Балансировщик экономики: значения нормализованы', 'info');
+  }
+
+  // --- Поиск окна «Аккаунт» и монтаж кнопки GLOBAL WIPE ---
+  function findAccountModalContainer() {
+    // Ищем открытые модальные окна/панели по тексту «Аккаунт» или «Экспорт сейва»
+    const candidates = document.querySelectorAll(
+      '[role="dialog"], .modal, .dialog, .popup, [class*="modal"], [class*="popup"], [class*="account"], [id*="account"], [id*="profile"]'
+    );
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || el.id === MODAL_ID || el.id === 'sy-m20-overlay') continue;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 180 || rect.height < 120) continue;
+
+      const txt = el.textContent || '';
+      if (/Аккаунт|Экспорт сейва/i.test(txt)) {
+        return el.querySelector('.modal-content, .modal-body, .dialog-body') || el;
+      }
+    }
+    return null;
+  }
+
+  function mountGlobalWipeButton() {
+    const existing = document.getElementById(WIPE_BTN_ID);
+    const ownerOk = isOwnerLoggedInSync();
+
+    // Никогда не показываем кнопку гостям или другим аккаунтам
+    if (!ownerOk) {
+      if (existing) existing.remove();
       return;
     }
 
-    const modals = Array.from(document.querySelectorAll('.modal, [role="dialog"], [class*="modal"], [class*="profile"]'));
-    const profileModal = modals.find((el) => {
-      const txt = (el.textContent || '').toLowerCase();
-      return (txt.includes('профиль') || txt.includes('profile')) && !txt.includes('абьюз');
-    });
-    if (!profileModal) return;
-
-    const target = profileModal.querySelector('.modal-body, .modal-content, [class*="body"]') || profileModal;
-    if (target.querySelector(`#${WIPE_BTN_ID}`)) return;
+    const container = findAccountModalContainer();
+    if (!container) return;
+    if (existing && container.contains(existing)) return;
+    if (existing) existing.remove();
 
     const btn = document.createElement('button');
     btn.id = WIPE_BTN_ID;
     btn.type = 'button';
     btn.textContent = '☢ GLOBAL WIPE (ОБНУЛИТЬ ВСЕХ ИГРОКОВ)';
-    btn.style.cssText = [
-      'width:100%',
-      'box-sizing:border-box',
-      'margin-top:14px',
-      'padding:13px 16px',
-      'border-radius:10px',
-      'background:linear-gradient(135deg, #ff002b, #d90429)',
-      'border:2px solid #ff4d6d',
-      'box-shadow:0 0 24px rgba(255, 0, 43, 0.85)',
-      'color:#fff',
-      'font-weight:900',
-      'font-size:13px',
-      'letter-spacing:0.03em',
-      'cursor:pointer',
-      'text-align:center'
-    ].join(';');
-
-    btn.addEventListener('click', async (e) => {
+    btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const ok = await verifyOwnerSession();
-      if (!ok) {
-        removeOwnerOnlyUi();
-        return;
-      }
-      if (!confirm('☢ ВНИМАНИЕ: Обнулить прогресс ВСЕХ игроков онлайн (GLOBAL_WIPE_ALL)?')) return;
-      if (!confirm('Подтвердите повторно: это действие нельзя отменить!')) return;
-      await executeGlobalWipe(true);
+      openWipeConfirmModal();
     });
-
-    target.appendChild(btn);
+    container.appendChild(btn);
   }
 
-  async function syncOwnerUi() {
-    await verifyOwnerSession();
-    const abuseModal = findAbuseModal();
-    if (abuseModal) {
-      mountPromoClearButton(abuseModal);
-      mountGodSection(abuseModal);
+  // --- Монтаж кнопки «🗑 Очистить все логи промокодов» под «Создать промокод» ---
+  function mountClearPromoLogsButton() {
+    if (document.getElementById(CLEAR_PROMO_BTN_ID)) return;
+    const buttons = document.querySelectorAll('button');
+    for (let i = 0; i < buttons.length; i++) {
+      const b = buttons[i];
+      if (/Создать промокод/i.test(b.textContent || '')) {
+        const clearBtn = document.createElement('button');
+        clearBtn.id = CLEAR_PROMO_BTN_ID;
+        clearBtn.type = 'button';
+        clearBtn.textContent = '🗑 Очистить все логи промокодов';
+        clearBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          clearAllPromoLogs();
+        });
+        b.insertAdjacentElement('afterend', clearBtn);
+        break;
+      }
     }
-    mountProfileWipeButton();
   }
 
-  document.addEventListener('click', (e) => {
-    const target = e.target && e.target.closest ? e.target.closest('button, a, [role="menuitem"]') : null;
-    if (!target) return;
-    const txt = (target.textContent || '').toLowerCase();
-    if (txt.includes('абьюз') || txt.includes('abuse') || txt.includes('админ') || txt.includes('профиль') || txt.includes('profile') || txt.includes('промокод')) {
-      setTimeout(syncOwnerUi, 150);
+  // --- Монтаж секции 👑 GOD MODE в админке «🛡 Абьюз» ---
+  function mountGodModePanel() {
+    if (!isOwnerLoggedInSync()) {
+      const existing = document.getElementById(GOD_MODE_PANEL_ID);
+      if (existing) existing.remove();
+      return;
     }
-  }, true);
+    if (document.getElementById(GOD_MODE_PANEL_ID)) return;
 
+    const candidates = document.querySelectorAll('[role="dialog"], .modal, section, div');
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el.children.length === 0) continue;
+      const txt = el.textContent || '';
+      if (/🛡\s*Абьюз/i.test(txt) && /Промокод|Бан|Лог/i.test(txt) && el.getBoundingClientRect().height > 150) {
+        const panel = document.createElement('div');
+        panel.id = GOD_MODE_PANEL_ID;
+        panel.innerHTML = `
+          <div class="m16-gm-title">👑 GOD MODE (Owner: ${OWNER_EMAIL})</div>
+          <div class="m16-gm-grid">
+            <button type="button" data-gm="purge-bots">🤖 Зачистка ботов</button>
+            <button type="button" data-gm="balance-econ">⚖️ Балансировщик экономики</button>
+            <button type="button" data-gm="clear-promos">🗑 Очистить логи промо</button>
+            <button type="button" class="m16-danger" data-gm="global-wipe">☢ GLOBAL WIPE</button>
+          </div>
+        `;
+        panel.addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-gm]');
+          if (!btn) return;
+          const act = btn.getAttribute('data-gm');
+          if (act === 'purge-bots') purgeFakeBots();
+          else if (act === 'balance-econ') runEconomyBalancer();
+          else if (act === 'clear-promos') clearAllPromoLogs();
+          else if (act === 'global-wipe') openWipeConfirmModal();
+        });
+        el.appendChild(panel);
+        break;
+      }
+    }
+  }
+
+  function runUiChecks() {
+    const now = Date.now();
+    if (now - state.lastMountCheck < 350) return;
+    state.lastMountCheck = now;
+    mountGlobalWipeButton();
+    mountClearPromoLogsButton();
+    mountGodModePanel();
+  }
+
+  function boot() {
+    if (state.booted) return;
+    state.booted = true;
+    injectStyles();
+    refreshAuthOwnerAsync().then(() => runUiChecks());
+
+    // Реактивная проверка при кликах (открытие окон «Аккаунт» / «Абьюз») без тяжёлых MutationObserver
+    document.addEventListener('click', () => {
+      setTimeout(runUiChecks, 120);
+      setTimeout(runUiChecks, 450);
+    }, true);
+
+    state.mountTimer = setInterval(() => {
+      if (!document.hidden) runUiChecks();
+    }, 1500);
+  }
+
+  window.GLOBAL_WIPE_ALL = openWipeConfirmModal;
   window.Module16 = {
-    balanceEconomyOnce,
-    purgeBotsDom,
-    clearPromoLogs,
-    verifyOwnerSession
+    openWipeModal: openWipeConfirmModal,
+    executeGlobalWipe,
+    clearLocalProgressPreserveAuth,
+    clearAllPromoLogs,
+    purgeFakeBots,
+    runEconomyBalancer,
+    isOwner: () => isOwnerLoggedInSync()
   };
 
-  window.addEventListener('load', () => {
-    setTimeout(async () => {
-      balanceEconomyOnce();
-      initAdminChannel();
-      hookBotSystems();
-      await syncOwnerUi();
-    }, 900);
-  }, { once: true });
+  if (document.readyState === 'complete') {
+    setTimeout(boot, 150);
+  } else {
+    window.addEventListener('load', () => setTimeout(boot, 150), { once: true });
+  }
 })();

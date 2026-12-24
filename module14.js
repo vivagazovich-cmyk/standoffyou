@@ -2,94 +2,30 @@
   'use strict';
 
   const STYLE_ID = 'syBalancedEsportsV14';
-  const OWNER_EMAIL = 'gelikdani15@gmail.com';
-  const ADMIN_TEXT_RE = /Абьюз|Админ-панель|GLOBAL WIPE/i;
+  const FAKE_BOT_RE = /\b(Alex|Viktor|Shadow)\b/i;
 
-  // --- Определение почты текущего игрока из Supabase auth-token в localStorage ---
-  function normEmail(val) {
-    return String(val || '').trim().toLowerCase();
-  }
-
-  function decodeJwtPayload(token) {
-    if (!token || typeof token !== 'string') return null;
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    try {
-      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-      const payload = JSON.parse(atob(padded));
-      if (typeof payload.exp === 'number' && payload.exp <= Math.floor(Date.now() / 1000)) {
-        return null;
-      }
-      return payload;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function getCurrentSessionEmail() {
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key || !/auth-token/i.test(key)) continue;
-        const raw = localStorage.getItem(key);
-        if (!raw) continue;
-        let parsed;
-        try {
-          parsed = JSON.parse(raw);
-        } catch (_) {
-          continue;
+  // --- Удаление только 3 фейковых дропов ботов (Alex, Viktor, Shadow) из ленты LIVE ---
+  function purgeFakeLiveDrops() {
+    const feeds = document.querySelectorAll(
+      '[class*="live"], [id*="live"], [class*="ticker"], [id*="ticker"], [class*="feed"], [id*="feed"], [class*="marquee"], [id*="marquee"]'
+    );
+    for (let i = 0; i < feeds.length; i++) {
+      const feed = feeds[i];
+      if (!feed || !feed.isConnected) continue;
+      if (feed.closest('#sy-m20-overlay')) continue;
+      const items = feed.children;
+      for (let j = items.length - 1; j >= 0; j--) {
+        const card = items[j];
+        if (!card || !card.isConnected) continue;
+        const txt = (card.textContent || '').trim();
+        if (FAKE_BOT_RE.test(txt)) {
+          card.remove();
         }
-        const sess = parsed && (parsed.currentSession || parsed.session || parsed);
-        const token = sess && (sess.access_token || sess.accessToken);
-        const jwt = token ? decodeJwtPayload(token) : null;
-        if (token && !jwt) continue;
-        const user = (sess && sess.user) || (parsed && parsed.user);
-        const email = normEmail((user && user.email) || (jwt && jwt.email) || '');
-        if (email) return email;
-      }
-    } catch (_) {}
-
-    const gs = window.currentUser || window.authUser || window.user || window.state || window.gameState;
-    if (gs && typeof gs === 'object') {
-      const fallbackEmail = normEmail(gs.email || (gs.user && gs.user.email) || (gs.profile && gs.profile.email) || '');
-      if (fallbackEmail) return fallbackEmail;
-    }
-    return '';
-  }
-
-  function isOwner() {
-    return getCurrentSessionEmail() === OWNER_EMAIL;
-  }
-
-  // --- Железное удаление кнопок и модалок админки для всех, кроме владельца ---
-  function enforceAdminAccessGuard() {
-    if (isOwner()) return;
-
-    const buttonsAndLinks = document.querySelectorAll('button, a, [role="button"], [role="menuitem"]');
-    for (let i = 0; i < buttonsAndLinks.length; i++) {
-      const el = buttonsAndLinks[i];
-      if (!el || !el.isConnected) continue;
-      if (el.closest('#sy-m20-overlay')) continue;
-      const txt = (el.textContent || '').trim();
-      if (ADMIN_TEXT_RE.test(txt)) {
-        el.remove();
-      }
-    }
-
-    const modals = document.querySelectorAll('[role="dialog"], [role="alertdialog"], .modal, .dialog, .popup, [id*="admin"], [id*="abuse"], [id*="sy-m16"]');
-    for (let i = 0; i < modals.length; i++) {
-      const el = modals[i];
-      if (!el || !el.isConnected) continue;
-      if (el.id === 'sy-m20-overlay' || el.id === 'sy-m20-dialog' || el.id === 'sy-m20-picker') continue;
-      const txt = (el.textContent || '').trim();
-      if (ADMIN_TEXT_RE.test(txt)) {
-        el.remove();
       }
     }
   }
 
-  // --- Внедрение стилей (БЕЗ display: !important на кнопки шапки) ---
+  // --- Внедрение стилей (БЕЗ display: !important на скрытые кнопки шапки) ---
   function injectEsportsStyles() {
     let style = document.getElementById(STYLE_ID);
     if (!style) {
@@ -177,16 +113,32 @@
           align-items: center !important;
           gap: 6px !important;
           padding: 6px 8px !important;
-          max-width: 100vw !important;
+          max-width: 100% !important;
           height: auto !important;
+          max-height: none !important;
+          overflow: visible !important;
           box-sizing: border-box !important;
+        }
+
+        /* Запрет разрыва капсулы баланса (1000 G) между строками */
+        header [class*="balance"],
+        header [class*="gold"],
+        [class*="balance"],
+        [class*="gold"] {
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 4px !important;
+          flex: 0 0 auto !important;
+          white-space: nowrap !important;
+          max-width: 100% !important;
+          overflow: visible !important;
         }
 
         header > div {
           padding: 2px 0 !important;
         }
 
-        /* Видимые кнопки, бейджи и капсула баланса внутри header (свойство display НЕ трогаем!) */
+        /* Компактные чипы в шапке (свойство display НЕ переопределяем, чтобы не ломать скрытые кнопки!) */
         header button,
         header a,
         header span,
@@ -212,7 +164,7 @@
           border: none !important;
         }
 
-        /* Компактные читаемые вкладки режимов */
+        /* Компактные читаемые вкладки режимов с переносом в 2–3 ряда */
         nav,
         [role="tablist"],
         .tabs,
@@ -253,6 +205,18 @@
           box-sizing: border-box !important;
         }
 
+        /* Аккуратные иконки 14×14px внутри вкладок и кнопок */
+        nav svg,
+        [role="tablist"] svg,
+        .tabs svg,
+        button svg {
+          width: 14px !important;
+          height: 14px !important;
+          max-width: 14px !important;
+          max-height: 14px !important;
+          flex-shrink: 0 !important;
+        }
+
         /* Адаптация модальных окон и Живого чата на телефоне */
         .modal,
         .modal-content,
@@ -280,21 +244,19 @@
 
   function boot() {
     injectEsportsStyles();
-    enforceAdminAccessGuard();
+    purgeFakeLiveDrops();
 
-    // Повторные лёгкие проверки при кликах и раз в 1.5с (без MutationObserver)
-    document.addEventListener('click', () => {
-      setTimeout(enforceAdminAccessGuard, 100);
-    }, true);
+    // Лёгкая периодическая зачистка фейковых ботов в LIVE (без MutationObserver)
     setInterval(() => {
-      if (!document.hidden) enforceAdminAccessGuard();
-    }, 1500);
+      if (!document.hidden) {
+        purgeFakeLiveDrops();
+      }
+    }, 1000);
   }
 
   window.Module14 = {
     reapply: injectEsportsStyles,
-    enforceGuard: enforceAdminAccessGuard,
-    isOwner,
+    purgeFakeLiveDrops,
     styleId: STYLE_ID
   };
 
